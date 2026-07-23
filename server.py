@@ -42,7 +42,8 @@ def search(q: str = Query(...)):
             "author": author,
         })
 
-    return {"results": results}
+    # Limit to the first 30 results to prevent ComputerCraft payload errors on massive searches
+    return {"results": results[:30]}
 
 
 @app.get("/work/{work_id}")
