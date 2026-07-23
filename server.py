@@ -1,52 +1,86 @@
-local API = {}
+@@ -0,0 +1,85 @@
+import re
+import requests
+from bs4 import BeautifulSoup
+from fastapi import FastAPI, HTTPException, Query
+import uvicorn
 
-API.BASE_URL = "https://docker-r4nv.onrender.com" -- Update if your AO3 bridge is on a different URL than TTS
-API.MAX_TEXT_CHARS = 400000
+app = FastAPI(title="AO3 Bridge API")
 
-local function httpGetJSON(url)
-  local ok, response = pcall(http.get, url)
-  if not ok or not response then
-    return nil, "HTTP request failed: " .. tostring(response)
-  end
-  local body = response.readAll()
-  response.close()
-  local ok2, decoded = pcall(textutils.unserialiseJSON, body)
-  if not ok2 or decoded == nil then
-    return nil, "Failed to parse JSON response"
-  end
-  return decoded
-end
+# AO3 requires a custom User-Agent to avoid generic request blocking
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CC-Reader-Bridge/1.0"
+}
 
--- Matches FastAPI @app.get("/search")
-function API.search(query)
-  local url = API.BASE_URL .. "/search?q=" .. textutils.urlEncode(query)
-  local data, err = httpGetJSON(url)
-  if not data then return nil, err end
+@app.get("/search")
+def search(q: str = Query(...)):
+    url = f"https://archiveofourown.org/works/search?work_search[query]={requests.utils.quote(q)}"
+    
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Failed to reach AO3: {str(e)}")
 
-  local results = {}
-  for _, work in ipairs(data.results or {}) do
-    table.insert(results, {
-      id = work.id,
-      title = work.title or "Untitled",
-      author = work.author or "Anonymous",
-      summary = "AO3 Fanfiction Work",
-      formats = {},
-    })
-  end
-  return results
-end
+    soup = BeautifulSoup(response.text, "html.parser")
+    results = []
 
--- Matches FastAPI @app.get("/work/{work_id}")
-function API.getFullText(item)
-  local url = API.BASE_URL .. "/work/" .. tostring(item.id)
-  local data, err = httpGetJSON(url)
-  if not data then return nil, err end
+    for blurb in soup.find_all("li", class_=re.compile(r"\bwork\b")):
+        # Extract Work ID
+        work_id = blurb.get("id", "").replace("work_", "")
+        if not work_id:
+            continue
 
-  local body = data.text or "No text content found."
-  if #body > API.MAX_TEXT_CHARS then
-    body = body:sub(1, API.MAX_TEXT_CHARS) .. "\n\n[... truncated ...]"
-  end
-  return body
-end
+        # Extract Title & Author
+        heading = blurb.find("h4", class_="heading")
+        title = heading.find("a").get_text(strip=True) if heading and heading.find("a") else "Untitled"
+        author_links = heading.find_all("a", rel="author") if heading else []
+        author = ", ".join([a.get_text(strip=True) for a in author_links]) or "Anonymous"
 
-return API
+        results.append({
+            "id": str(work_id),
+            "title": title,
+            "author": author,
+        })
+
+    return {"results": results}
+
+
+@app.get("/work/{work_id}")
+def get_full_text(work_id: str):
+    # Appending view_full_work=true pulls all chapters onto one page
+    url = f"https://archiveofourown.org/works/{work_id}?view_full_work=true"
+    
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=15)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch work {work_id}: {str(e)}")
+
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    # Locate content containers
+    userstory_divs = soup.find_all("div", class_="userstuff")
+    if not userstory_divs:
+        raise HTTPException(status_code=404, detail="Work content not found or is restricted.")
+
+    text_parts = []
+    for div in userstory_divs:
+        paragraphs = div.find_all(["p", "br", "h1", "h2", "h3", "blockquote"])
+        if paragraphs:
+            for elem in paragraphs:
+                p_text = elem.get_text().strip()
+                if p_text:
+                    text_parts.append(p_text)
+        else:
+            text_parts.append(div.get_text().strip())
+
+    full_text = "\n\n".join(text_parts)
+
+    return {
+        "id": work_id,
+        "text": full_text
+    }
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
