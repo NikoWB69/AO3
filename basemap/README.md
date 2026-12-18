@@ -1,3 +1,33 @@
+# strike - orbital strike targeting map
+
+`strike.lua` turns a monitor (or a table of Advanced Monitors) into a targeting map. It shows a real ground view of
+your world, you tap a spot to place the red reticle, **ARM**, then **FIRE** twice to confirm. Firing broadcasts
+`{type="strike", x, z, radius}` over a modem (protocol `orbital`) and pulses a redstone side if you set one. It
+**does not include a weapon**: what happens next is whatever you build on the receiving end (see below).
+
+**1. Make the ground picture (on your PC).** JourneyMap already saves a top-down map of everything you explored.
+`tools/jm2cc.py` turns it into a small 11-colour file. Needs Python and `pip install pillow`:
+```
+python tools/jm2cc.py "<instance>/minecraft/journeymap/data/mp/<world>/overworld" -o strike.img --center 331 1496 --radius 480
+```
+`--center X Z` and `--radius` pick the area (1 pixel ends up as a few blocks); `--size 320` is the longest side
+in pixels. Look inside `journeymap/data/mp` for the world folder with the most `day` pictures.
+Copy `strike.img` to the computer's folder (`saves/<world>/computercraft/computer/<id>/` in a single-player or
+LAN world, or via your server host's file manager), or host it somewhere and `wget` it. Don't push your map to a
+public repository if you want it private.
+
+**2. Run it** on the computer under the monitors: `strike`. Optional, one command each:
+- `strike safe Base 331 1496 48` - protect a place: FIRE refuses to hit inside it (blast radius counts).
+- `strike radius 8`, `strike cooldown 30`, `strike side top` (redstone pulse side), `strike list`.
+- With an Advanced Peripherals **Player Detector** on the computer, players show on the map and FIRE refuses if
+  anyone is within the blast radius + 16 blocks.
+
+**3. The receiving end.** `strikelauncher.lua` on a computer with a Wireless or Ender Modem listens for the
+message, replies with an acknowledgement and drives a redstone side for a couple of seconds. Wire that side to
+whatever your build uses. Edit `onStrike()` for anything smarter.
+
+---
+
 # worldmap - see where every player is, on a drawn map
 
 `worldmap.lua` is a live world map for an Advanced Monitor (or a table of them). It draws a coloured, named
