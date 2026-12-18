@@ -1,22 +1,33 @@
-# worldmap - see where every player is
+# worldmap - see where every player is, on a drawn map
 
-`worldmap.lua` is a live world map for an Advanced Monitor (or a table of them). It draws a coordinate grid
-(thin lines every few blocks, brighter lines every 4th, a green line through x=0 and z=0) and a coloured
-marker with the player's name for every online player, plus a short trail behind each. Players are also
-listed on the right with their x, z and y. No Geo Scanner and no modem needed.
+`worldmap.lua` is a live world map for an Advanced Monitor (or a table of them). It draws a coloured, named
+marker with a short trail for every online player, a player list on the right (x, z, y), a coordinate grid, and
+the **land** under them: grass, water, stone, earth and built blocks, drawn from block scans.
 
 What you need: an **Advanced Computer**, **Advanced Monitors**, and one **Player Detector** from Advanced
 Peripherals touching the computer (or on its network). Then:
 ```
 worldmap
 ```
+**Where the land comes from.** A computer can't read the game's own map, so the land only appears where
+something has scanned it:
+- a **Geo Scanner** touching the computer: tell it where it is with `worldmap origin X Y Z` (F3 coordinates),
+  then tap **Scan** (radius 16 by default);
+- **scan posts** (`scanpost.lua`) and **survey turtles** (`survey.lua`) anywhere in the world: they send their
+  scans to this computer, which needs a **Wireless or Ender Modem** (an Ender Modem has no range limit).
+  Post and turtle commands are described under `basemap` below and work unchanged;
+- on first run it also borrows whatever `basemap` already scanned (`/basemap.db`).
+Scans carry no dimension, so land is drawn in the Overworld. Each tile shows the top block of every scanned
+column with no height shading. Scans are saved in `/worldmap.db`.
+
+**Controls**
 - Tap a name in the list to follow that player; tap again to stop. Tap a marker to see its coordinates.
-- `+` `-` zoom, `<` `^` `v` `>` pan, `Fit` frames everyone, `Rot` turns the map for a table monitor,
-  `Grid` and `Trail` toggle those layers.
+- `+` `-` zoom, `<` `^` `v` `>` pan, `Fit` frames everyone, `Rot` turns the map for a table monitor.
+- `Land`, `Grid`, `Trail` toggle those layers. `Scan` appears when a Geo Scanner is attached.
 - `Dim` switches between dimensions (Overworld, The Nether, The End, modded ones). Each dimension has its own
   coordinates, so only one is shown at a time; the panel says how many players are elsewhere.
 - Pin places such as your base: `worldmap add Base 120 -300` (add `nether` or `end` as a last word for other
-  dimensions), `worldmap del Base`, `worldmap list`.
+  dimensions), `worldmap del Base`, `worldmap list`. `worldmap reset` forgets the drawn land.
 
 If the status bar says it can't read players, check the Advanced Peripherals config for the Player
 Detector (it has range and dimension options). The rest of this page covers `basemap`, the block-scanning map.
