@@ -489,7 +489,7 @@ local function textInput(label, default, hint)
     cls()
     local p = pal()
     header(label, nil, true)
-    put(3, 2, hint or (mon and "Tap the keys, or type on the computer" or "Type, then press Enter"), p.dim, p.bg)
+    put(3, 2, hint or (mon and "Tap the keys below" or "Type, then press Enter"), p.dim, p.bg)
     for y = 3, 5 do fillRow(y, p.panel) end
     local maxc = math.max(4, W - 6)
     local shown = text
@@ -504,7 +504,7 @@ local function textInput(label, default, hint)
       local function add(cols, startCol, y, id, lab, kind)
         local x1 = x0 + startCol * kw
         rects[#rects + 1] = { x1 = x1, x2 = x1 + cols * kw - 2, y1 = y, y2 = y + math.max(1, kh - (kh >= 2 and 1 or 0)) - 1,
-          id = id, label = lab, kind = kind }
+          hx2 = x1 + cols * kw - 1, hy2 = y + kh - 1, id = id, label = lab, kind = kind }
       end
       local y = 7
       for _, row in ipairs(ROWS) do
@@ -515,7 +515,7 @@ local function textInput(label, default, hint)
           local r = { }
           local x1 = x0 + math.floor((startCol + i - 1) * kw)
           rects[#rects + 1] = { x1 = x1, x2 = x1 + kw - 2, y1 = y, y2 = y + math.max(1, kh - (kh >= 2 and 1 or 0)) - 1,
-            id = "ch", ch = lab, label = lab, kind = "key" }
+            hx2 = x1 + kw - 1, hy2 = y + kh - 1, id = "ch", ch = lab, label = lab, kind = "key" }
         end
         y = y + kh
       end
@@ -549,7 +549,7 @@ local function textInput(label, default, hint)
     elseif ev == "mouse_click" or ev == "monitor_touch" then
       if backHit(b, c) then return nil end
       for _, r in ipairs(rects) do
-        if b >= r.x1 and b <= r.x2 and c >= r.y1 and c <= r.y2 then
+        if b >= r.x1 and b <= r.hx2 and c >= r.y1 and c <= r.hy2 then
           if r.id == "ch" then
             if #text < 120 then text = text .. r.ch end
             shift = false
