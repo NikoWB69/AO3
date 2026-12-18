@@ -9,7 +9,7 @@
 --
 -- Turtles running survey.lua can fly over the base and send their scans here by modem.
 
-local VERSION = "1.0"
+local VERSION = "1.1"
 local DB_FILE, CFG_FILE = "/basemap.db", "/basemap.cfg"
 
 local cfg = { radius = 16, ox = 0, oy = 0, oz = 0, scale = 0.5, rot = 0, grid = false, auto = false, autoSecs = 30 }
@@ -34,7 +34,9 @@ end
 ---------------------------------------------------------------------------
 
 local names, nameId = {}, {}
-local cols = {} -- cols[x][z] = { top = y, v = { [y] = id } }
+local cols = {} -- cols[x][z] = { top = y|nil, v = { [y] = id }, h = { [y] = true }|nil }
+-- v = blocks that touch air (drawn with their real type), h = solid blocks buried inside the rock
+-- (drawn as plain rock, so solid rock reads as rock instead of empty space).
 local count = 0
 local bounds = { minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, minY = 1e9, maxY = -1e9 }
 
@@ -48,14 +50,25 @@ local function idFor(name)
   return id
 end
 
-local function put(x, y, z, id)
+local function column(x, z)
   local row = cols[x]
   if not row then row = {}; cols[x] = row end
   local c = row[z]
-  if not c then c = { top = y, v = {} }; row[z] = c end
+  if not c then c = { v = {} }; row[z] = c end
+  return c
+end
+
+local function putHidden(x, y, z)
+  local c = column(x, z)
+  if not c.h then c.h = {} end
+  c.h[y] = true
+end
+
+local function put(x, y, z, id)
+  local c = column(x, z)
   if c.v[y] == nil then count = count + 1 end
   c.v[y] = id
-  if y > c.top then c.top = y end
+  if not c.top or y > c.top then c.top = y end
   if x < bounds.minX then bounds.minX = x end
   if x > bounds.maxX then bounds.maxX = x end
   if z < bounds.minZ then bounds.minZ = z end
@@ -77,20 +90,21 @@ local function removeCube(cx, cy, cz, r)
       for z = cz - r, cz + r do
         local c = row[z]
         if c then
-          local changed = false
           for y = cy - r, cy + r do
-            if c.v[y] ~= nil then c.v[y] = nil; count = count - 1; changed = true end
+            if c.v[y] ~= nil then c.v[y] = nil; count = count - 1 end
+            if c.h then c.h[y] = nil end
           end
-          if changed then
-            local top
-            for y in pairs(c.v) do if not top or y > top then top = y end end
-            if top then c.top = top else row[z] = nil end
-          end
+          local top
+          for y in pairs(c.v) do if not top or y > top then top = y end end
+          c.top = top
+          if not top and not (c.h and next(c.h)) then row[z] = nil end
         end
       end
     end
   end
 end
+
+local HIDDEN = "basemap:hidden" -- stand-in for solid blocks buried inside the rock
 
 local function K(x, y, z) return ((x + 64) * 128 + (y + 64)) * 128 + (z + 64) end
 
@@ -125,7 +139,8 @@ local function ingestBlocks(blocks, ox, oy, oz, r)
       exposed = not (have[K(x + 1, y, z)] and have[K(x - 1, y, z)] and have[K(x, y + 1, z)]
         and have[K(x, y - 1, z)] and have[K(x, y, z + 1)] and have[K(x, y, z - 1)])
     end
-    if exposed then put(ox + x, oy + y, oz + z, idFor(b.name)); n = n + 1 end
+    if exposed then put(ox + x, oy + y, oz + z, idFor(b.name)); n = n + 1
+    else putHidden(ox + x, oy + y, oz + z) end
     if i % 5000 == 0 then sleep(0) end
   end
   return n
@@ -134,7 +149,7 @@ end
 local function saveDb()
   local f = fs.open(DB_FILE, "w")
   if not f then return end
-  f.writeLine("basemap1")
+  f.writeLine("basemap2")
   f.writeLine(tostring(#names))
   for i = 1, #names do f.writeLine(names[i]) end
   local n = 0
@@ -142,7 +157,22 @@ local function saveDb()
     for z, c in pairs(row) do
       local parts = {}
       for y, id in pairs(c.v) do parts[#parts + 1] = y .. ":" .. id end
-      f.writeLine(x .. " " .. z .. " " .. table.concat(parts, ","))
+      local runs = {}
+      if c.h then
+        local ys = {}
+        for y in pairs(c.h) do ys[#ys + 1] = y end
+        table.sort(ys)
+        local a, b
+        for _, y in ipairs(ys) do
+          if a and y == b + 1 then b = y
+          else
+            if a then runs[#runs + 1] = a .. ".." .. b end
+            a, b = y, y
+          end
+        end
+        if a then runs[#runs + 1] = a .. ".." .. b end
+      end
+      f.writeLine(x .. " " .. z .. " " .. table.concat(parts, ",") .. ";" .. table.concat(runs, ","))
       n = n + 1
       if n % 3000 == 0 then sleep(0) end
     end
@@ -153,7 +183,8 @@ end
 local function loadDb()
   if not fs.exists(DB_FILE) then return end
   local f = fs.open(DB_FILE, "r")
-  if f.readLine() ~= "basemap1" then f.close(); return end
+  local head = f.readLine()
+  if head ~= "basemap1" and head ~= "basemap2" then f.close(); return end
   local nn = tonumber(f.readLine()) or 0
   for i = 1, nn do idFor(f.readLine()) end
   local n = 0
@@ -163,7 +194,11 @@ local function loadDb()
     local x, z, rest = line:match("^(-?%d+) (-?%d+) (.*)$")
     if x then
       x, z = tonumber(x), tonumber(z)
-      for y, id in rest:gmatch("(-?%d+):(%d+)") do put(x, tonumber(y), z, tonumber(id)) end
+      local vpart, hpart = rest:match("^([^;]*);?(.*)$")
+      for y, id in vpart:gmatch("(-?%d+):(%d+)") do put(x, tonumber(y), z, tonumber(id)) end
+      for a, b in hpart:gmatch("(-?%d+)%.%.(-?%d+)") do
+        for y = tonumber(a), tonumber(b) do putHidden(x, y, z) end
+      end
     end
     n = n + 1
     if n % 3000 == 0 then sleep(0) end
@@ -180,21 +215,27 @@ end
 -- Colours: 8 block families, each with a bright and a dark shade
 ---------------------------------------------------------------------------
 
+-- 16 slots, every one used. Natural rock gets its own teal-slate pair (cyan = lit, pink = shadow) that is
+-- clearly lighter than the empty/unscanned background (black) and clearly different from built stone
+-- (neutral light grey). Glass shares the water blues; earth shares wood's dark brown.
 local PALETTE = {
-  [colors.black] = 0x0b0e14, [colors.gray] = 0x2a3040, [colors.lightGray] = 0x9aa0aa,
+  [colors.black] = 0x05070b, [colors.pink] = 0x2e434b, [colors.cyan] = 0x5a8a98,
+  [colors.gray] = 0x8c8c8c, [colors.lightGray] = 0xd6d6d6,
   [colors.lime] = 0x6bbf4e, [colors.green] = 0x3a7a35, [colors.lightBlue] = 0x4a9be0,
   [colors.blue] = 0x2a50a0, [colors.orange] = 0xd8934a, [colors.brown] = 0x7a4e2c,
-  [colors.yellow] = 0xe6d58c, [colors.pink] = 0x9a7646, [colors.magenta] = 0xc064d6,
-  [colors.purple] = 0x70408a, [colors.cyan] = 0x7fe6ee, [colors.red] = 0xe8502c,
-  [colors.white] = 0xf2f4f8,
+  [colors.yellow] = 0xe6d58c, [colors.magenta] = 0xc064d6,
+  [colors.purple] = 0x70408a, [colors.red] = 0xe8502c,
+  [colors.white] = 0xf8f4ea,
 }
+local BG = colors.black        -- empty / unscanned
+local UI = colors.pink         -- status bar and grid lines (dark slate)
 
 local FAMILY = {
   grass = { colors.lime, colors.green }, water = { colors.lightBlue, colors.blue },
   stone = { colors.lightGray, colors.gray }, wood = { colors.orange, colors.brown },
-  earth = { colors.yellow, colors.pink }, other = { colors.magenta, colors.purple },
-  glass = { colors.cyan, colors.cyan }, hot = { colors.red, colors.red },
-  snow = { colors.white, colors.lightGray }, rock = { colors.gray, colors.gray },
+  earth = { colors.yellow, colors.brown }, other = { colors.magenta, colors.purple },
+  glass = { colors.lightBlue, colors.blue }, hot = { colors.red, colors.red },
+  snow = { colors.white, colors.white }, rock = { colors.cyan, colors.pink },
 }
 
 -- Plain natural terrain, dimmed so built rooms stand out in an underground base.
@@ -210,6 +251,7 @@ local function anyOf(n, list)
 end
 
 local function classify(name)
+  if name == HIDDEN then return "rock" end
   local ns, n = name:match("^([^:]+):(.+)$")
   if not n then ns, n = "minecraft", name end
   if ns == "minecraft" and (NATURAL[n] or n:find("_ore$")) then return "rock" end
@@ -259,19 +301,20 @@ local function rotv(dx, dz, r)
   return dz, -dx
 end
 
+-- Top block of a column, or (with refY) the first block at or below that height: a real block if one
+-- touches air there, else buried rock. Air above a floor therefore shows the floor, solid rock shows rock.
 local function pickBlock(c, refY)
-  local y = c.top
-  if refY and y > refY then
-    y = refY
-    local lim = refY - 48
-    while y >= lim do
-      local id = c.v[y]
-      if id then return y, id end
-      y = y - 1
-    end
+  if not refY then
+    local y = c.top
+    if y then return y, c.v[y] end
     return nil
   end
-  return y, c.v[y]
+  for y = refY, refY - 48, -1 do
+    local id = c.v[y]
+    if id then return y, id end
+    if c.h and c.h[y] then return y, nameId[HIDDEN] or idFor(HIDDEN) end
+  end
+  return nil
 end
 
 local function colorAt(px, py, pw, ph, shadeCut)
@@ -295,8 +338,8 @@ local function colorAt(px, py, pw, ph, shadeCut)
     end
   end
   if not bestY then
-    if cfg.grid and (gx % 16 == 0 or gz % 16 == 0) then return colors.gray end
-    return colors.black
+    if cfg.grid and (gx % 16 == 0 or gz % 16 == 0) then return UI end
+    return BG
   end
   local fam = famOf(bestId)
   local bright
@@ -349,6 +392,7 @@ local function barHit(bar, x, y)
 end
 
 local scanner
+local modemState = "none"
 local function buttons()
   return {
     { label = "Scan", id = "scan", style = "play", show = scanner ~= nil },
@@ -424,7 +468,7 @@ local function render()
   end
 
   -- status row
-  mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
+  mon.setBackgroundColor(UI); mon.setTextColor(colors.white)
   mon.setCursorPos(1, 1); mon.clearLine()
   local text
   if msg and os.clock() < msgUntil then
@@ -500,6 +544,11 @@ local function handleRemote(sender, m)
     if x then
       local name = m.names and m.names[tonumber(n)]
       if name then put(tonumber(x), tonumber(y), tonumber(z), idFor(name)); added = added + 1 end
+    else
+      local hx, hz, y1, y2 = line:match("^h (-?%d+) (-?%d+) (-?%d+) (-?%d+)$")
+      if hx then
+        for y = tonumber(y1), tonumber(y2) do putHidden(tonumber(hx), y, tonumber(hz)) end
+      end
     end
   end
   rednet.send(sender, { ok = true, part = m.part }, "basemap_ack")
@@ -524,7 +573,7 @@ local function inspectAt(x, y)
   if not col then return flash("x " .. wx .. "  z " .. wz .. "  (nothing scanned here)", 4) end
   local by, id = pickBlock(col, V.slice)
   if not by then return flash("x " .. wx .. "  z " .. wz .. "  (empty at this level)", 4) end
-  flash(wx .. ", " .. by .. ", " .. wz .. "  " .. (names[id] or "?"), 8)
+  flash(wx .. ", " .. by .. ", " .. wz .. "  " .. (names[id] == HIDDEN and "solid rock (inside)" or names[id] or "?"), 8)
 end
 
 local function panBy(dxPx, dyPx)
@@ -575,8 +624,14 @@ local function setup()
   mon.setTextScale(cfg.scale)
   for c, rgb in pairs(PALETTE) do mon.setPaletteColour(c, rgb) end
   scanner = peripheral.find("geo_scanner") or peripheral.find("geoScanner")
+  modemState = "none"
   for _, n in ipairs(peripheral.getNames()) do
-    if peripheral.getType(n) == "modem" then pcall(rednet.open, n) end
+    if peripheral.getType(n) == "modem" then
+      pcall(rednet.open, n)
+      local ok, wl = pcall(peripheral.call, n, "isWireless")
+      if ok and wl then modemState = "wireless"
+      elseif modemState == "none" then modemState = "wired" end
+    end
   end
   if rednet.isOpen() then pcall(rednet.host, "basemap", "map1") end
   mw, mh = mon.getSize()
@@ -598,8 +653,17 @@ local function run()
   print("basemap " .. VERSION .. ": " .. count .. " blocks loaded")
   print(scanner and "Geo Scanner: found" or "Geo Scanner: none (survey turtles only)")
   if scanner then print("Scanner methods: " .. methodList()) end
-  print(rednet.isOpen() and "Modem: listening for survey turtles" or "Modem: none")
+  print("This computer is #" .. os.getComputerID())
+  if modemState == "wireless" then
+    print("Modem: wireless, listening for scan posts and turtles")
+  elseif modemState == "wired" then
+    printError("Modem: only a WIRED modem. Scan posts can't reach this computer.")
+    printError("Put a Wireless or Ender Modem on any free side of it.")
+  else
+    printError("Modem: none. Put a Wireless or Ender Modem on a free side to receive scan posts.")
+  end
   print("Keys: arrows pan, +/- zoom, [ ] layer, r rotate, s scan, f fit, g grid, a auto. Ctrl+T quits.")
+  if modemState ~= "wireless" then flash("No wireless modem: scan posts can't reach this computer", 20) end
   render()
   if count > 0 then initSlice(); fit(); render() end
 

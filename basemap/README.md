@@ -24,19 +24,32 @@ That downloads `basemap.lua`, `survey.lua` and `scanpost.lua`. Run the same two 
 
 ## Underground bases
 Underground is the default view. Instead of the surface (which would just be solid rock), the map is a
-**floor-plan cutaway** at the scanner's height: walls and rock at that level are bright, floors below are
-dark, and plain natural stone, dirt and ore is dimmed so your built rooms stand out. Use `Y+` / `Y-` to
-move up and down through the floors, and `basemap underground off` for the normal surface view.
+**floor-plan cutaway** at the scanner's height + 1. Colours:
+- **black** = empty air or never scanned
+- **teal-slate** = natural rock (stone, deepslate, dirt, ores...). Lit teal at the cut height, dark teal below it.
+  Solid rock buried inside the scan is drawn too, so rock always reads as rock and never as empty space.
+- **light grey** = built stone and bricks, **orange/brown** = wood, **magenta/purple** = modded machines,
+  **red** = lava and light sources, **blue** = water and glass
+Use `Y+` / `Y-` to move up and down through the floors, `Top` for the surface view, `Fit` to frame everything,
+and `basemap underground off` for the surface view as the default.
 
 A turtle can't fly through tunnels, so for a big underground base use **scan posts** instead: a computer
-with a Geo Scanner and a modem in each area (use different heights for different levels). Each one reports
-to the map computer, so the whole base builds up on the table.
+with a Geo Scanner and a **Wireless or Ender Modem** in each area (use different heights for different levels).
+Each one reports to the map computer, so the whole base builds up on the table.
 ```
 scanpost 120 40 -300
 ```
 That is the post's own coordinates (F3). Add a radius and an interval if you like: `scanpost 120 40 -300 16 60`
 rescans every 60 seconds, `0` scans once. Name the file `startup` to resume after a reboot.
 A scan covers a cube around the post, so a post also sees the floors above and below it within the radius.
+
+**The map computer needs a Wireless or Ender Modem too**, on a free side of the computer itself. A wired modem or
+a peripheral hub does not count. When `basemap` starts it prints `This computer is #N` and says whether it found
+a wireless modem. A Wireless Modem reaches about 64 blocks; an Ender Modem reaches any distance in the same
+dimension. If a post says "Can't find the basemap computer", give it the ID directly as the 6th argument:
+```
+scanpost 404 -34 1513 16 60 N
+```
 
 ## Use
 ```
@@ -45,7 +58,7 @@ basemap
 - `basemap origin X Y Z` - set the scanner's real coordinates (from F3) so the map and the block
   readouts use world coordinates. Do this once, before scanning.
 - `basemap radius N` - scan radius. Must not be above what the mod's config allows.
-- `basemap reset` - forget the saved map.
+- `basemap reset` - forget the saved map. Do this after changing the origin or upgrading from an older version, then scan again.
 
 ### Open-air bases: mapping with a turtle
 Place the turtle somewhere open, facing a known direction, with fuel in its inventory, and run:
@@ -69,7 +82,8 @@ Tap the buttons along the bottom:
 Keyboard on the computer: arrow keys pan, `+` `-` zoom, `[` `]` height, `r` rotate, `s` scan, `f` fit, `g` grid, `a` auto.
 
 ## Notes
-- Only blocks that touch air are stored, so hidden stone inside hills doesn't clog the map.
+- Blocks that touch air are stored with their real type; solid blocks buried inside the rock are stored as
+  compact ranges, so the file stays small.
 - Colours are by block family (grass, water, stone, wood, earth, snow, glass, light/lava, and
   everything else for machines and modded blocks). Darker shade means lower down.
 - Rescanning an area replaces what was stored there, so removed blocks disappear from the map.
