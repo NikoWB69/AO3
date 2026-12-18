@@ -98,13 +98,22 @@ local function isAir(name)
   return name == "minecraft:air" or name == "minecraft:cave_air" or name == "minecraft:void_air"
 end
 
+local function normBlock(b)
+  if type(b) ~= "table" then return nil end
+  local name = b.name or b.block or b.id
+  if type(name) ~= "string" then return nil end
+  if type(b.x) ~= "number" or type(b.y) ~= "number" or type(b.z) ~= "number" then return nil end
+  return b.x, b.y, b.z, name
+end
+
 -- Keep only blocks that touch air (or the edge of the scan). Hidden interior stone is useless on a map.
 local function ingestBlocks(blocks, ox, oy, oz, r)
   local have, list = {}, {}
-  for _, b in ipairs(blocks) do
-    if b.name and not isAir(b.name) then
-      have[K(b.x, b.y, b.z)] = true
-      list[#list + 1] = b
+  for _, raw in ipairs(blocks) do
+    local x, y, z, name = normBlock(raw)
+    if name and not isAir(name) then
+      have[K(x, y, z)] = true
+      list[#list + 1] = { x = x, y = y, z = z, name = name }
     end
   end
   removeCube(ox, oy, oz, r)
@@ -455,11 +464,27 @@ end
 
 local dirty = false
 
+local SCAN_NAMES = { "scan", "scanBlocks", "scanArea", "blocks" }
+
+local function methodList()
+  local ok, list = pcall(peripheral.getMethods, peripheral.getName(scanner))
+  return ok and type(list) == "table" and table.concat(list, ", ") or "?"
+end
+
+local function scanMethod()
+  for _, n in ipairs(SCAN_NAMES) do
+    if type(scanner[n]) == "function" then return scanner[n] end
+  end
+  return nil
+end
+
 local function localScan()
   if not scanner then return false, "no Geo Scanner attached" end
+  local fn = scanMethod()
+  if not fn then return false, "scanner has no scan method, it offers: " .. methodList() end
   local r = math.max(1, math.min(48, cfg.radius))
-  local blocks, err = scanner.scan(r)
-  if not blocks then return false, tostring(err) end
+  local blocks, err = fn(r)
+  if type(blocks) ~= "table" then return false, tostring(err or "scanner returned nothing") end
   local n = ingestBlocks(blocks, cfg.ox, cfg.oy, cfg.oz, r)
   dirty = true
   return true, n
@@ -572,6 +597,7 @@ local function run()
   loadDb()
   print("basemap " .. VERSION .. ": " .. count .. " blocks loaded")
   print(scanner and "Geo Scanner: found" or "Geo Scanner: none (survey turtles only)")
+  if scanner then print("Scanner methods: " .. methodList()) end
   print(rednet.isOpen() and "Modem: listening for survey turtles" or "Modem: none")
   print("Keys: arrows pan, +/- zoom, [ ] layer, r rotate, s scan, f fit, g grid, a auto. Ctrl+T quits.")
   render()

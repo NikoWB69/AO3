@@ -19,21 +19,39 @@ local EVERY = tonumber(args[5]) or 60
 
 local scanner = peripheral.find("geo_scanner") or peripheral.find("geoScanner")
 if not scanner then error("No Geo Scanner attached to this computer.", 0) end
+local function pickScan()
+  for _, n in ipairs({ "scan", "scanBlocks", "scanArea", "blocks" }) do
+    if type(scanner[n]) == "function" then return scanner[n] end
+  end
+  local ok, list = pcall(peripheral.getMethods, peripheral.getName(scanner))
+  error("The scanner has no scan method. It offers: " .. (ok and type(list) == "table" and table.concat(list, ", ") or "?"), 0)
+end
+local scanFn = pickScan()
+
 local opened = false
 for _, n in ipairs(peripheral.getNames()) do
   if peripheral.getType(n) == "modem" then pcall(rednet.open, n); opened = true end
 end
 if not opened then error("No modem attached to this computer.", 0) end
 
+local function normBlock(b)
+  if type(b) ~= "table" then return nil end
+  local name = b.name or b.block or b.id
+  if type(name) ~= "string" then return nil end
+  if type(b.x) ~= "number" or type(b.y) ~= "number" or type(b.z) ~= "number" then return nil end
+  return b.x, b.y, b.z, name
+end
+
 local function K(x, y, z) return ((x + 64) * 128 + (y + 64)) * 128 + (z + 64) end
 local function isAir(n) return n == "minecraft:air" or n == "minecraft:cave_air" or n == "minecraft:void_air" end
 
 local function packScan(blocks)
   local have, list = {}, {}
-  for _, b in ipairs(blocks) do
-    if b.name and not isAir(b.name) then
-      have[K(b.x, b.y, b.z)] = true
-      list[#list + 1] = b
+  for _, raw in ipairs(blocks) do
+    local x, y, z, name = normBlock(raw)
+    if name and not isAir(name) then
+      have[K(x, y, z)] = true
+      list[#list + 1] = { x = x, y = y, z = z, name = name }
     end
   end
   local names, nameIdx, lines = {}, {}, {}
@@ -79,8 +97,8 @@ while true do
   if not mapId then
     print("Can't find the basemap computer (is it running and has a modem?)")
   else
-    local blocks, err = scanner.scan(R)
-    if not blocks then
+    local blocks, err = scanFn(R)
+    if type(blocks) ~= "table" then
       print("Scan failed: " .. tostring(err))
     else
       local ok, n = send(mapId, blocks)
