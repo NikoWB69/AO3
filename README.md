@@ -3,9 +3,9 @@
 `ao3.lua` lets a CC:Tweaked computer search and read Archive of Our Own, with read-aloud through a Speaker.
 
 ## What you need in-world
-- An **Advanced Computer** (colour + mouse) — a normal computer works too
+- An **Advanced Computer** (colour + touch) - a normal computer works too, but only advanced ones get the colour theme
 - A **Speaker** touching the computer (or on a wired modem)
-- Optional: an **Advanced Monitor** touching the computer (tap top/bottom to page, middle to play/pause)
+- Optional but recommended: an **Advanced Monitor** touching the computer. Fully touch-controlled, with an on-screen keyboard
 
 ## Install on the computer
 ```
@@ -44,10 +44,18 @@ Use your LAN IP instead if the server is on another machine, and set Settings > 
 The AO3 site itself works with the default config as long as the HTTP API is on.
 
 ## Controls
+**Touch (advanced monitor):** everything is tappable, so you never need the computer's keyboard.
+- Tap a row to open it. Tap `< Back` (top left) to go back. Use the `Up` / `Down` buttons to page lists.
+- Typing (search, tags, settings) shows an on-screen keyboard on the monitor. The computer's keyboard still works too.
+- Reading: tap **any sentence** to start reading from there. Buttons: `Play/Pause`, `Stop`, `<<` `>>` (previous/next sentence), `Ch-` `Ch+` (chapters), `List`, `Mark` (bookmark), `PgUp` `PgDn`.
+
+**Keyboard:**
 - Menu: Up/Down + Enter, or number keys. `q`/Backspace goes back.
 - Results: `Enter` open, `n`/`p` next/prev page, `b` bookmark.
-- Reading: `Space` read aloud / pause, `←` `→` (or `,` `.`) skip sentence, `s` stop, `n`/`p` next/prev chapter, `c` chapter list, `b` bookmark, arrows/PgUp/PgDn scroll.
+- Reading: `Space` read aloud / pause, left/right arrows (or `,` `.`) skip sentence, `s` stop, `n`/`p` next/prev chapter, `c` chapter list, `b` bookmark, arrows/PgUp/PgDn scroll.
 - Reading continues into the next chapter automatically (Settings > Auto-next).
+
+Tip: for a big monitor, set Settings > Monitor text scale to 0.5 or 1 so the buttons and keyboard fit.
 
 ## Notes
 - Works marked adult are opened with `view_adult=true`. Restricted (login-only) works can't be read.

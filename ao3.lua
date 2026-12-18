@@ -250,6 +250,7 @@ local function parseWork(html)
 
   local intro = p.title .. ", by " .. p.author .. ".\n\n"
   if p.chapterTitle then intro = intro .. p.chapterTitle .. ".\n\n" end
+  p.introLen = #intro
   p.text = intro .. body
   return p
 end
@@ -319,115 +320,304 @@ local function saveData()
   f.close()
 end
 
+
 -- Display -----------------------------------------------------------------
 
 local W, H = 51, 19
+local mon -- the monitor we draw on, if any
 local function size() W, H = term.getSize() end
 
+-- A calmer dark theme: remap a few of the 16 palette slots (colour screens only).
+local THEME = {
+  [colors.black] = 0x10131c, [colors.gray] = 0x262c3f, [colors.lightGray] = 0x9aa3b8,
+  [colors.white] = 0xeef1f6, [colors.red] = 0xa11d2d, [colors.yellow] = 0xf4c95d,
+  [colors.lime] = 0x4fbf7a, [colors.green] = 0x2f7d52, [colors.cyan] = 0x62c6dc,
+  [colors.blue] = 0x2f5f9f, [colors.orange] = 0xe8914f,
+}
+
+local function applyTheme()
+  if not term.isColor() then return end
+  for c, rgb in pairs(THEME) do pcall(term.setPaletteColour, c, rgb) end
+end
+
+local function resetTheme()
+  if not term.isColor() then return end
+  for c in pairs(THEME) do
+    pcall(function() term.setPaletteColour(c, term.nativePaletteColour(c)) end)
+  end
+end
+
 local function pal()
-  local c = term.isColor()
+  if term.isColor() then
+    return {
+      color = true, bg = colors.black, fg = colors.white, dim = colors.lightGray, panel = colors.gray,
+      head = colors.red, headFg = colors.white, accent = colors.yellow,
+      btn = colors.blue, btnFg = colors.white, play = colors.green, playFg = colors.white,
+      stop = colors.red, stopFg = colors.white, sel = colors.gray, selFg = colors.white,
+      info = colors.cyan, good = colors.lime, warn = colors.orange, hi = colors.gray,
+      key = colors.gray, keyFg = colors.white,
+    }
+  end
   return {
-    bg = colors.black, fg = colors.white,
-    dim = c and colors.lightGray or colors.white,
-    headBg = c and colors.red or colors.white, headFg = c and colors.white or colors.black,
-    selBg = c and colors.gray or colors.white, selFg = c and colors.white or colors.black,
-    hiBg = c and colors.gray or colors.black, accent = c and colors.yellow or colors.white,
+    color = false, bg = colors.black, fg = colors.white, dim = colors.white, panel = colors.black,
+    head = colors.white, headFg = colors.black, accent = colors.white,
+    btn = colors.white, btnFg = colors.black, play = colors.white, playFg = colors.black,
+    stop = colors.white, stopFg = colors.black, sel = colors.white, selFg = colors.black,
+    info = colors.white, good = colors.white, warn = colors.white, hi = colors.black,
+    key = colors.white, keyFg = colors.black,
   }
 end
 
-local function header(title, right)
-  local p = pal()
-  term.setBackgroundColor(p.headBg); term.setTextColor(p.headFg)
-  term.setCursorPos(1, 1); term.clearLine()
-  right = right or ""
-  term.setCursorPos(2, 1); term.write(trunc(title, W - #right - 3))
-  if right ~= "" then term.setCursorPos(W - #right, 1); term.write(right) end
-  term.setBackgroundColor(p.bg); term.setTextColor(p.fg)
+local function put(x, y, s, fg, bg)
+  if bg then term.setBackgroundColor(bg) end
+  if fg then term.setTextColor(fg) end
+  term.setCursorPos(math.max(1, x), y)
+  term.write(s)
 end
 
-local function footer(text)
-  local p = pal()
-  term.setBackgroundColor(p.headBg); term.setTextColor(p.headFg)
-  term.setCursorPos(1, H); term.clearLine()
-  term.setCursorPos(2, H); term.write(trunc(text, W - 2))
-  term.setBackgroundColor(p.bg); term.setTextColor(p.fg)
+local function fillRow(y, bg)
+  term.setBackgroundColor(bg)
+  term.setCursorPos(1, y)
+  term.clearLine()
 end
 
 local function cls()
-  local p = pal(); size()
+  size()
+  local p = pal()
   term.setBackgroundColor(p.bg); term.setTextColor(p.fg); term.clear()
 end
 
-local function status(msg)
-  cls(); header("Archive of Our Own")
+-- Header bar; with `back` it has a tappable "< Back" button at the left.
+local BACK_W = 9
+local function header(title, right, back)
   local p = pal()
-  term.setTextColor(p.dim)
-  term.setCursorPos(2, 4); term.write(trunc(msg, W - 2))
+  fillRow(1, p.head)
+  local x = 2
+  if back then
+    put(2, 1, " < Back ", p.fg, p.color and p.panel or p.bg)
+    x = BACK_W + 2
+  end
+  right = right or ""
+  put(x, 1, trunc(title, math.max(0, W - x - #right - 2)), p.headFg, p.head)
+  if right ~= "" then put(W - #right, 1, right, p.headFg, p.head) end
+end
+
+local function backHit(x, y) return y == 1 and x <= BACK_W end
+
+-- Button bars ---------------------------------------------------------------
+-- btns: { {label=, id=, style="btn"|"play"|"stop"|"dim", show=false to hide} }
+local function layoutBar(btns)
+  local rows, x, rects = 1, 2, {}
+  for _, b in ipairs(btns) do
+    if b.show ~= false then
+      local w = #b.label + 2
+      if x + w - 1 > W - 1 and x > 2 then rows = rows + 1; x = 2 end
+      rects[#rects + 1] = { x1 = x, x2 = x + w - 1, row = rows, id = b.id, label = b.label, style = b.style }
+      x = x + w + 1
+    end
+  end
+  return { rows = rows, rects = rects }
+end
+
+local function drawBar(bar)
+  local p = pal()
+  local top = H - bar.rows + 1
+  bar.top = top
+  for r = 0, bar.rows - 1 do fillRow(top + r, p.bg) end
+  for _, r in ipairs(bar.rects) do
+    local bg, fg = p.btn, p.btnFg
+    if r.style == "play" then bg, fg = p.play, p.playFg
+    elseif r.style == "stop" then bg, fg = p.stop, p.stopFg
+    elseif r.style == "dim" then bg, fg = p.panel, p.dim end
+    put(r.x1, top + r.row - 1, " " .. r.label .. " ", fg, bg)
+  end
+end
+
+local function barHit(bar, x, y)
+  if not bar or not bar.top then return nil end
+  local row = y - bar.top + 1
+  if row < 1 or row > bar.rows then return nil end
+  for _, r in ipairs(bar.rects) do
+    if r.row == row and x >= r.x1 and x <= r.x2 then return r.id end
+  end
+  return nil
+end
+
+local function scrollbar(x, y1, y2, total, top, view)
+  local p = pal()
+  local h = y2 - y1 + 1
+  for y = y1, y2 do put(x, y, " ", nil, p.panel) end
+  if total > view and h > 0 then
+    local thumb = math.max(1, math.floor(h * view / total))
+    local ty = y1 + math.floor((h - thumb) * (top - 1) / math.max(1, total - view))
+    for y = ty, math.min(y2, ty + thumb - 1) do put(x, y, " ", nil, p.dim) end
+  end
+end
+
+local function status(msg)
+  cls(); header("Archive Reader")
+  local p = pal()
+  local s = trunc(msg, W - 4)
+  put(math.max(1, math.floor((W - #s) / 2) + 1), math.max(3, math.floor(H / 2)), s, p.accent, p.bg)
 end
 
 local function message(title, msg)
-  cls(); header(title)
+  cls(); header(title, nil, true)
   local p = pal()
-  for i, ln in ipairs(wrap(msg, W - 2)) do
-    if i + 2 >= H - 1 then break end
-    term.setTextColor(p.fg); term.setCursorPos(2, i + 2); term.write(ln.t)
+  for i, ln in ipairs(wrap(msg, W - 4)) do
+    if i + 2 > H - 3 then break end
+    put(3, i + 2, ln.t, p.fg, p.bg)
   end
-  footer("Press any key")
+  local bar = layoutBar({ { label = "OK", id = "ok", style = "play" } })
+  drawBar(bar)
   while true do
-    local ev = os.pullEvent()
-    if ev == "key" or ev == "mouse_click" or ev == "monitor_touch" then return end
+    local ev, a, b, c = os.pullEvent()
+    if ev == "key" and not b then return
+    elseif ev == "mouse_click" or ev == "monitor_touch" then
+      if backHit(b, c) or barHit(bar, b, c) then return end
+    end
   end
 end
 
-local function prompt(label, default)
-  cls(); header(label)
-  local p = pal()
-  term.setTextColor(p.dim); term.setCursorPos(2, 3); term.write("Enter to confirm, leave empty to cancel")
-  term.setTextColor(p.fg); term.setCursorPos(2, 5); term.write("> ")
-  local s = read(nil, nil, nil, default)
-  s = s and trim(s) or ""
-  if s == "" then return nil end
-  return s
+-- Text entry: physical keyboard always works; on a monitor there is also a
+-- tappable on-screen keyboard.
+local function textInput(label, default, hint)
+  local text = default or ""
+  local shift = false
+  local ROWS = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", ".,/-':&!?_" }
+  while true do
+    cls()
+    local p = pal()
+    header(label, nil, true)
+    put(3, 2, hint or (mon and "Tap the keys, or type on the computer" or "Type, then press Enter"), p.dim, p.bg)
+    for y = 3, 5 do fillRow(y, p.panel) end
+    local maxc = math.max(4, W - 6)
+    local shown = text
+    if #shown > maxc then shown = ".." .. shown:sub(-(maxc - 2)) end
+    put(3, 4, "> " .. shown .. "_", p.fg, p.panel)
+
+    local rects = {}
+    if mon then
+      local kw = math.max(2, math.floor((W - 2) / 10))
+      local x0 = math.max(1, 1 + math.floor((W - kw * 10) / 2))
+      local kh = math.max(1, math.min(3, math.floor((H - 6) / 6)))
+      local function add(cols, startCol, y, id, lab, kind)
+        local x1 = x0 + startCol * kw
+        rects[#rects + 1] = { x1 = x1, x2 = x1 + cols * kw - 2, y1 = y, y2 = y + math.max(1, kh - (kh >= 2 and 1 or 0)) - 1,
+          id = id, label = lab, kind = kind }
+      end
+      local y = 7
+      for _, row in ipairs(ROWS) do
+        local startCol = (10 - #row) / 2
+        for i = 1, #row do
+          local ch = row:sub(i, i)
+          local lab = shift and ch:upper() or ch
+          local r = { }
+          local x1 = x0 + math.floor((startCol + i - 1) * kw)
+          rects[#rects + 1] = { x1 = x1, x2 = x1 + kw - 2, y1 = y, y2 = y + math.max(1, kh - (kh >= 2 and 1 or 0)) - 1,
+            id = "ch", ch = lab, label = lab, kind = "key" }
+        end
+        y = y + kh
+      end
+      add(2, 0, y, "shift", "Aa", shift and "on" or "mod")
+      add(4, 2, y, "space", "space", "key")
+      add(2, 6, y, "bksp", "Del", "del")
+      add(2, 8, y, "ok", "OK", "ok")
+      for _, r in ipairs(rects) do
+        local bg, fg = p.key, p.keyFg
+        if r.kind == "ok" then bg, fg = p.play, p.playFg
+        elseif r.kind == "del" then bg, fg = p.stop, p.stopFg
+        elseif r.kind == "mod" then bg, fg = p.btn, p.btnFg
+        elseif r.kind == "on" then bg, fg = p.accent, colors.black end
+        local w = r.x2 - r.x1 + 1
+        for yy = r.y1, r.y2 do put(r.x1, yy, string.rep(" ", w), nil, bg) end
+        put(r.x1 + math.floor((w - #r.label) / 2), r.y1 + math.floor((r.y2 - r.y1) / 2), r.label, fg, bg)
+      end
+    end
+
+    local ev, a, b, c = os.pullEvent()
+    if ev == "char" then
+      if #text < 120 then text = text .. a end
+    elseif ev == "paste" then
+      text = (text .. a):sub(1, 120)
+    elseif ev == "key" then
+      if a == keys.backspace then text = text:sub(1, -2)
+      elseif a == keys.enter then
+        local t = trim(text)
+        return t ~= "" and t or nil
+      end
+    elseif ev == "mouse_click" or ev == "monitor_touch" then
+      if backHit(b, c) then return nil end
+      for _, r in ipairs(rects) do
+        if b >= r.x1 and b <= r.x2 and c >= r.y1 and c <= r.y2 then
+          if r.id == "ch" then
+            if #text < 120 then text = text .. r.ch end
+            shift = false
+          elseif r.id == "space" then text = text .. " "
+          elseif r.id == "bksp" then text = text:sub(1, -2)
+          elseif r.id == "shift" then shift = not shift
+          elseif r.id == "ok" then
+            local t = trim(text)
+            return t ~= "" and t or nil
+          end
+          break
+        end
+      end
+    end
+  end
 end
 
--- Scrollable list. items = { { lines = {...} } }. Returns "select", idx | "key", char, idx | "back"
+local function prompt(label, default) return textInput(label, default) end
+
+-- Scrollable list. items = { { lines = {...} } }.
+-- Returns "select", idx | "key", id, idx | "back"
 local function pickList(o)
   local items = o.items
   local sel, top = o.sel or 1, 1
   local rowsPer = o.rowsPer or 1
+  local lineOff = o.lineOffset or 0
+  local btns = {}
+  for _, b in ipairs(o.buttons or {}) do btns[#btns + 1] = b end
+  btns[#btns + 1] = { label = "Up", id = "pgup", style = "dim" }
+  btns[#btns + 1] = { label = "Down", id = "pgdn", style = "dim" }
+  local hasBack = not o.noBack
   while true do
     size()
     local p = pal()
-    local perPage = math.max(1, math.floor((H - 2) / rowsPer))
+    local bar = layoutBar(btns)
+    local areaBottom = H - bar.rows
+    local perPage = math.max(1, math.floor((areaBottom - 1) / rowsPer))
     if #items > 0 then
       sel = math.max(1, math.min(#items, sel))
       if sel < top then top = sel end
       if sel > top + perPage - 1 then top = sel - perPage + 1 end
     end
     term.setBackgroundColor(p.bg); term.setTextColor(p.fg); term.clear()
-    header(o.title or "", o.right)
-    if #items == 0 then
-      term.setTextColor(p.dim); term.setCursorPos(2, 3); term.write(o.empty or "(nothing here)")
-    end
+    header(o.title or "", o.right, hasBack)
+    if #items == 0 then put(3, 3, o.empty or "(nothing here)", p.dim, p.bg) end
     for n = 0, perPage - 1 do
       local idx = top + n
       local it = items[idx]
       if not it then break end
+      local isSel = idx == sel
       for l = 1, rowsPer do
         local y = 2 + n * rowsPer + l - 1
-        if y > H - 1 then break end
-        local isSel = idx == sel
-        term.setBackgroundColor(isSel and p.selBg or p.bg)
-        term.setCursorPos(1, y); term.clearLine()
-        local text = it.lines[l]
+        if y > areaBottom then break end
+        fillRow(y, isSel and p.sel or p.bg)
+        if isSel then put(1, y, p.color and "  " or ">", p.bg, p.accent) end
+        local li = l - lineOff
+        local text = it.lines[li]
         if text then
-          term.setTextColor(isSel and p.selFg or (l == 1 and p.fg or p.dim))
-          term.setCursorPos(2, y); term.write(trunc(text, W - 2))
+          local fg = p.fg
+          if o.lineColors and o.lineColors[li] then fg = p[o.lineColors[li]] or p.fg
+          elseif li > 1 then fg = p.dim end
+          if isSel and not p.color then fg = p.selFg end
+          put(3, y, trunc(text, W - 4), fg, isSel and p.sel or p.bg)
         end
       end
     end
-    term.setBackgroundColor(p.bg)
-    footer(o.hint or "Up/Down + Enter, Backspace = back")
+    scrollbar(W, 2, areaBottom, #items, top, perPage)
+    drawBar(bar)
 
     local ev, a, b, c = os.pullEvent()
     if ev == "key" then
@@ -438,7 +628,7 @@ local function pickList(o)
       elseif a == keys.home then sel = 1
       elseif a == keys["end"] then sel = #items
       elseif (a == keys.enter or a == keys.right) and #items > 0 then return "select", sel
-      elseif a == keys.backspace or a == keys.left then return "back"
+      elseif (a == keys.backspace or a == keys.left) and hasBack then return "back"
       end
     elseif ev == "char" then
       if o.hotkeys and o.hotkeys[a] then return "key", a, sel end
@@ -446,8 +636,15 @@ local function pickList(o)
     elseif ev == "mouse_scroll" then
       sel = sel + a
     elseif ev == "mouse_click" or ev == "monitor_touch" then
-      if c >= 2 and c <= H - 1 then
-        local idx = top + math.floor((c - 2) / rowsPer)
+      local x, y = b, c
+      if hasBack and backHit(x, y) then return "back" end
+      local id = barHit(bar, x, y)
+      if id == "back" then return "back"
+      elseif id == "pgup" then sel = sel - perPage
+      elseif id == "pgdn" then sel = sel + perPage
+      elseif id then return "key", id, sel
+      elseif y >= 2 and y <= areaBottom then
+        local idx = top + math.floor((y - 2) / rowsPer)
         if items[idx] then return "select", idx end
       end
     end
@@ -500,20 +697,17 @@ end
 local function reader(page)
   local text = page.text
   local chunks = makeChunks(text, 240)
-  local R = { top = 1, width = 0, lines = {} }
+  local R = { top = 1, width = 0, lines = {}, bar = nil }
   local S = { on = false, paused = false, idx = 1, jump = nil, err = nil }
   local audio, failed, asked = {}, {}, {}
   local sid = tostring(math.random(100000, 999999))
   local result = "back"
   local flash, flashUntil = nil, 0
   local speaker = peripheral.find("speaker")
-  local dfpwmLib, decoderFor
-  if cfg.voice == "server" then
-    dfpwmLib = require("cc.audio.dfpwm")
-    decoderFor = dfpwmLib.make_decoder
-  end
+  local decoderFor
+  if cfg.voice == "server" then decoderFor = require("cc.audio.dfpwm").make_decoder end
 
-  local function viewH() return H - 2 end
+  local function viewH() return H - 1 - (R.bar and R.bar.rows or 1) end
   local function maxTop() return math.max(1, #R.lines - viewH() + 1) end
 
   local function lineOfOffset(o)
@@ -521,45 +715,70 @@ local function reader(page)
     return #R.lines
   end
 
+  local function readerButtons()
+    local playing = S.on and not S.paused
+    return {
+      { label = playing and "Pause" or (S.on and "Resume" or "Play"), id = "toggle", style = "play" },
+      { label = "Stop", id = "stop", style = "stop", show = S.on },
+      { label = "<<", id = "prevs", show = S.on },
+      { label = ">>", id = "nexts", show = S.on },
+      { label = "Ch-", id = "prevch", show = page.prevUrl ~= nil },
+      { label = "Ch+", id = "nextch", show = page.nextUrl ~= nil },
+      { label = "List", id = "list", show = page.url ~= nil },
+      { label = "Mark", id = "mark", show = page.url ~= nil },
+      { label = "PgUp", id = "pgup", style = "dim" },
+      { label = "PgDn", id = "pgdn", style = "dim" },
+    }
+  end
+
   local function draw()
     size()
     local p = pal()
-    if R.width ~= W - 2 then
+    if R.width ~= W - 4 then
       local anchor = R.lines[R.top] and R.lines[R.top].s or 1
-      R.width = W - 2
+      R.width = W - 4
       R.lines = wrap(text, R.width)
       R.top = lineOfOffset(anchor)
     end
+    R.bar = layoutBar(readerButtons())
+    local vh = viewH()
     R.top = math.max(1, math.min(R.top, maxTop()))
     term.setBackgroundColor(p.bg); term.setTextColor(p.fg); term.clear()
+
     local title = page.title .. (page.chapterTitle and (" - " .. page.chapterTitle) or "")
-    local pct = #R.lines > 0 and math.floor(math.min(#R.lines, R.top + viewH() - 1) * 100 / #R.lines) or 100
-    header(title, pct .. "%")
+    local pct = #R.lines > 0 and math.floor(math.min(#R.lines, R.top + vh - 1) * 100 / #R.lines) or 100
+    local right = pct .. "%"
+    if S.on then right = (S.paused and "Paused " or "Reading ") .. S.idx .. "/" .. #chunks .. "  " .. right end
+    header(title, right, true)
+
     local hiS, hiE
     if S.on and chunks[S.idx] then hiS, hiE = chunks[S.idx].s, chunks[S.idx].e end
-    for row = 1, viewH() do
+    for row = 1, vh do
+      local y = row + 1
       local ln = R.lines[R.top + row - 1]
       if ln then
         local hi = hiS and ln.e >= hiS and ln.s <= hiE
-        term.setBackgroundColor(hi and p.hiBg or p.bg)
-        term.setCursorPos(1, row + 1); term.clearLine()
         if hi then
-          term.setTextColor(p.accent); term.setCursorPos(1, row + 1); term.write(">")
+          fillRow(y, p.hi)
+          if p.color then put(1, y, "  ", nil, p.accent) else put(1, y, ">", p.fg, p.bg) end
         end
-        term.setTextColor(p.fg); term.setCursorPos(2, row + 1); term.write(ln.t)
+        local intro = page.introLen and ln.e <= page.introLen
+        put(3, y, ln.t, intro and p.accent or p.fg, hi and p.hi or p.bg)
       end
     end
-    term.setBackgroundColor(p.bg)
-    local f
-    if flash and os.clock() < flashUntil then f = flash
-    elseif S.err then f = S.err
-    elseif S.on then
-      f = (S.paused and "PAUSED " or "Reading ") .. S.idx .. "/" .. #chunks ..
-          "  Space=pause  </>=skip  s=stop  q=back"
-    else
-      f = "Space=read aloud  n/p=chapter  c=list  b=bookmark  q=back"
+    scrollbar(W, 2, H - R.bar.rows, #R.lines, R.top, vh)
+
+    local msg, bad
+    if flash and os.clock() < flashUntil then msg = flash
+    elseif S.err then msg, bad = S.err, true end
+    if msg then
+      local y = H - R.bar.rows
+      local bg = bad and p.stop or p.accent
+      local fg = bad and p.stopFg or (p.color and colors.black or p.bg)
+      fillRow(y, bg)
+      put(3, y, trunc(msg, W - 4), fg, bg)
     end
-    footer(f)
+    drawBar(R.bar)
   end
 
   local function showFlash(msg)
@@ -699,22 +918,39 @@ local function reader(page)
   end
 
   -- controls ---------------------------------------------------------------
-  local function chunkAtTop()
-    local ln = R.lines[R.top]
+  local function chunkAtLine(l)
+    local ln = R.lines[l]
     if not ln then return 1 end
     for i, c in ipairs(chunks) do if c.e >= ln.s then return i end end
-    return 1
+    return #chunks
+  end
+
+  local function canSpeak()
+    if cfg.voice == "off" then showFlash("Voice is off - change it in Settings"); return false end
+    if not speaker then showFlash("No speaker attached to this computer"); return false end
+    return true
   end
 
   local function toggleSpeech()
-    if cfg.voice == "off" then return showFlash("Voice is off - change it in Settings") end
-    if not speaker then return showFlash("No speaker attached to this computer") end
+    if not canSpeak() then return end
     S.err = nil
     if not S.on then
-      S.on, S.paused, S.idx, S.jump = true, false, chunkAtTop(), nil
+      S.on, S.paused, S.idx, S.jump = true, false, chunkAtLine(R.top), nil
     else
       S.paused = not S.paused
       if S.paused then speaker.stop(); os.queueEvent("speaker_audio_empty") end
+    end
+    wake()
+  end
+
+  local function readFrom(i)
+    if not canSpeak() then return end
+    S.err = nil
+    if S.on then
+      S.jump, S.paused = i, false
+      speaker.stop(); os.queueEvent("speaker_audio_empty")
+    else
+      S.on, S.paused, S.idx, S.jump = true, false, i, nil
     end
     wake()
   end
@@ -753,10 +989,37 @@ local function reader(page)
     showFlash("Bookmarked!")
   end
 
+  -- returns true when the reader should close
+  local function doAction(id)
+    if id == "toggle" then toggleSpeech()
+    elseif id == "stop" then stopSpeech()
+    elseif id == "prevs" then skip(-1)
+    elseif id == "nexts" then skip(1)
+    elseif id == "prevch" then
+      if page.prevUrl then result = "prev"; return true end
+      showFlash("This is the first chapter")
+    elseif id == "nextch" then
+      if page.nextUrl then result = "next"; return true end
+      showFlash("This is the last chapter")
+    elseif id == "list" then
+      if page.url then result = "list"; return true end
+      showFlash("No chapter list here")
+    elseif id == "mark" then bookmark()
+    elseif id == "pgup" then scroll(-(viewH() - 1))
+    elseif id == "pgdn" then scroll(viewH() - 1)
+    elseif id == "back" then result = "back"; return true
+    end
+    return false
+  end
+
+  local CHARMAP = { s = "stop", [","] = "prevs", ["."] = "nexts", n = "nextch", p = "prevch",
+    c = "list", b = "mark", q = "back" }
+
   local function inputLoop()
     draw()
     while true do
       local ev, a, b, c = os.pullEvent()
+      local done = false
       if ev == "key" then
         if a == keys.up then scroll(-1)
         elseif a == keys.down then scroll(1)
@@ -764,36 +1027,32 @@ local function reader(page)
         elseif a == keys.pageDown then scroll(viewH() - 1)
         elseif a == keys.home then scroll(-1e6)
         elseif a == keys["end"] then scroll(1e6)
-        elseif a == keys.space then toggleSpeech()
+        elseif a == keys.space then done = doAction("toggle")
         elseif a == keys.left then if not skip(-1) then scroll(-(viewH() - 1)) end
         elseif a == keys.right then if not skip(1) then scroll(viewH() - 1) end
-        elseif a == keys.backspace then result = "back"; return
+        elseif a == keys.backspace then done = doAction("back")
         end
       elseif ev == "char" then
-        if a == "q" then result = "back"; return
-        elseif a == "s" then stopSpeech()
-        elseif a == "," then skip(-1)
-        elseif a == "." then skip(1)
-        elseif a == "n" then
-          if page.nextUrl then result = "next"; return else showFlash("This is the last chapter") end
-        elseif a == "p" then
-          if page.prevUrl then result = "prev"; return else showFlash("This is the first chapter") end
-        elseif a == "c" then
-          if page.url then result = "list"; return else showFlash("No chapter list here") end
-        elseif a == "b" then bookmark()
-        elseif a == " " then -- handled via key event
-        end
+        if CHARMAP[a] then done = doAction(CHARMAP[a]) end
       elseif ev == "mouse_scroll" then
         scroll(a * 3)
       elseif ev == "mouse_click" or ev == "monitor_touch" then
-        if c <= math.floor(H / 4) then scroll(-(viewH() - 1))
-        elseif c >= H - math.floor(H / 4) then scroll(viewH() - 1)
-        else toggleSpeech() end
+        local x, y = b, c
+        if backHit(x, y) then done = doAction("back")
+        else
+          local id = barHit(R.bar, x, y)
+          if id then done = doAction(id)
+          elseif y >= 2 and y <= H - (R.bar and R.bar.rows or 1) then
+            local l = R.top + (y - 2)
+            if R.lines[l] then readFrom(chunkAtLine(l)) end
+          end
+        end
       elseif ev == "term_resize" or ev == "monitor_resize" or ev == "tts_ctl" then
         draw()
       elseif ev == "timer" then
         if flash and os.clock() >= flashUntil then flash = nil; draw() end
       end
+      if done then return end
     end
   end
 
@@ -812,7 +1071,7 @@ local function chooseChapter(workId)
   if #list == 0 then message("Chapters", "This work has no chapter list."); return nil end
   local items = {}
   for i, ch in ipairs(list) do items[i] = { lines = { ch.label } } end
-  local act, idx = pickList({ title = "Chapters", items = items, hint = "Enter = read, Backspace = back" })
+  local act, idx = pickList({ title = "Chapters", items = items })
   if act == "select" then return cfg.base .. list[idx].href end
   return nil
 end
@@ -863,10 +1122,15 @@ local function browseWorks(url, title)
         w.summary,
       } }
     end
-    local hint = "Enter=open b=bookmark" .. (nextUrl and " n=next" or "") .. (prevUrl and " p=prev" or "") .. " q=back"
     local act, v, idx = pickList({
-      title = title, items = items, rowsPer = 4, sel = sel, hint = hint,
-      hotkeys = { n = true, p = true, b = true }, empty = "No works found.",
+      title = title, items = items, rowsPer = 4, sel = sel, empty = "No works found.",
+      lineColors = { "fg", "info", "good", "dim" },
+      hotkeys = { n = true, p = true, b = true },
+      buttons = {
+        { label = "Bookmark", id = "b", show = #works > 0 },
+        { label = "Prev page", id = "p", show = prevUrl ~= nil },
+        { label = "Next page", id = "n", show = nextUrl ~= nil },
+      },
     })
     if act == "back" then return
     elseif act == "select" then
@@ -891,7 +1155,7 @@ local function browseWorks(url, title)
 end
 
 local function doSearch()
-  local q = prompt("Search AO3 (title, author, tag, anything)")
+  local q = prompt("Search AO3", nil)
   if not q then return end
   local url = cfg.base .. "/works/search?commit=Search&work_search%5Bquery%5D=" .. urlenc(q)
   if cfg.sort ~= "_score" then
@@ -901,7 +1165,7 @@ local function doSearch()
 end
 
 local function doTag()
-  local t = prompt("Tag name (e.g. Tony Stark, or a fandom)")
+  local t = textInput("Browse a tag", nil, "Exact tag name, e.g. a fandom or character")
   if not t then return end
   local url = cfg.base .. "/tags/" .. tagenc(t) .. "/works"
   if cfg.sort ~= "_score" then
@@ -911,7 +1175,7 @@ local function doTag()
 end
 
 local function doOpen()
-  local s = prompt("Work ID or AO3 link")
+  local s = textInput("Open a work", nil, "Work ID (digits) or a full AO3 link")
   if not s then return end
   local id = s:match("/works/(%d+)") or s:match("^(%d+)$")
   if not id then return message("Open work", "I couldn't find a work ID in that.") end
@@ -928,7 +1192,9 @@ local function doBookmarks()
     end
     local act, v, idx = pickList({
       title = "Bookmarks", items = items, rowsPer = 2, sel = sel,
-      hint = "Enter=open d=delete q=back", hotkeys = { d = true }, empty = "No bookmarks yet - press b while reading.",
+      lineColors = { "fg", "info" }, hotkeys = { d = true },
+      empty = "No bookmarks yet - tap Mark while reading.",
+      buttons = { { label = "Delete", id = "d", style = "stop", show = #items > 0 } },
     })
     if act == "back" then return
     elseif act == "select" then sel = v; openWork(absUrl(data.bookmarks[v].path))
@@ -938,8 +1204,8 @@ local function doBookmarks()
   end
 end
 
-local mon
 local function applyDisplay()
+  resetTheme()
   term.redirect(term.native())
   mon = nil
   if cfg.use_monitor then
@@ -950,6 +1216,7 @@ local function applyDisplay()
     end
   end
   size()
+  applyTheme()
 end
 
 local function cycle(list, cur)
@@ -979,8 +1246,10 @@ local function doSettings()
       { "Monitor text scale", tostring(cfg.scale) },
     }
     local items = {}
-    for i, r in ipairs(rows) do items[i] = { lines = { r[1] .. ": " .. r[2] } } end
-    local act, v = pickList({ title = "Settings", items = items, sel = sel, hint = "Enter = change, q = back" })
+    for i, r in ipairs(rows) do items[i] = { lines = { r[1], r[2] } } end
+    local act, v = pickList({
+      title = "Settings", items = items, sel = sel, rowsPer = 2, lineColors = { "fg", "accent" },
+    })
     if act ~= "select" then saveData(); return end
     sel = v
     if v == 1 then cfg.voice = cycle({ "server", "blips", "off" }, cfg.voice)
@@ -1001,8 +1270,8 @@ end
 
 local DEMO = "Hello from the Archive.\n\n" ..
     "If you can hear this, your speaker and text to speech setup are working. " ..
-    "Press space to start or pause reading, the left and right arrows to skip between sentences, " ..
-    "and the s key to stop.\n\n" ..
+    "Tap any sentence to start reading from there, or press play. " ..
+    "The arrows skip between sentences, and stop ends the reading.\n\n" ..
     "Once upon a time, in a world made entirely of cubes, a very small computer learned how to read stories aloud. " ..
     "It was, everyone agreed, a very good computer."
 
@@ -1018,22 +1287,23 @@ local function main()
 
   local menu = {
     { "Search works", doSearch }, { "Browse a tag", doTag }, { "Open work by ID or link", doOpen },
-    { "Bookmarks", doBookmarks }, { "Voice test (demo text)", doDemo }, { "Settings", doSettings },
-    { "Quit" },
+    { "Bookmarks", doBookmarks }, { "Voice test", doDemo }, { "Settings", doSettings },
   }
   local sel = 1
   while true do
+    size()
+    local rp = (H - 3) >= #menu * 3 and 3 or ((H - 3) >= #menu * 2 and 2 or 1)
     local items, hotkeys = {}, {}
-    for i, m in ipairs(menu) do items[i] = { lines = { i .. ". " .. m[1] } }; hotkeys[tostring(i)] = true end
+    for i, m in ipairs(menu) do items[i] = { lines = { i .. ".  " .. m[1] } }; hotkeys[tostring(i)] = true end
     local act, v = pickList({
-      title = "Archive of Our Own  v" .. VERSION, items = items, sel = sel, hotkeys = hotkeys,
-      hint = "Up/Down + Enter, or press a number",
+      title = "Archive Reader  v" .. VERSION, items = items, sel = sel, hotkeys = hotkeys, noBack = true,
+      rowsPer = rp, lineOffset = rp == 3 and 1 or 0, lineColors = { "fg" },
+      buttons = { { label = "Quit", id = "back", style = "stop" } },
     })
     if act == "back" then return end
     local idx = act == "key" and tonumber(v) or v
     if idx and menu[idx] then
       sel = idx
-      if not menu[idx][2] then return end
       menu[idx][2]()
     end
   end
@@ -1043,7 +1313,10 @@ local ok, err = pcall(main)
 pcall(function()
   local sp = peripheral.find("speaker")
   if sp then sp.stop() end
+  term.setBackgroundColor(colors.black); term.clear()
+  resetTheme()
   term.redirect(term.native())
+  resetTheme()
   term.setBackgroundColor(colors.black); term.setTextColor(colors.white)
   term.clear(); term.setCursorPos(1, 1)
 end)
