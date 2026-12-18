@@ -19,8 +19,11 @@ public repository if you want it private.
 **2. Run it** on the computer under the monitors: `strike`. Optional, one command each:
 - `strike safe Base 331 1496 48` - protect a place: FIRE refuses to hit inside it (blast radius counts).
 - `strike radius 8`, `strike cooldown 30`, `strike side top` (redstone pulse side), `strike list`.
-- With an Advanced Peripherals **Player Detector** on the computer, players show on the map and FIRE refuses if
-  anyone is within the blast radius + 16 blocks.
+- With an Advanced Peripherals **Player Detector** on the computer, every online player is shown on the map as a
+  white ring with their name, and in a list on the right (x, z and distance to the target; players in other
+  dimensions are listed with the dimension). Tap a name to centre the map on that player. Anyone within the blast
+  radius + 16 blocks of the target turns red, and FIRE refuses while they are there. Without a detector the list
+  says so.
 
 **3. Building the launcher (Ars Nouveau + Ars Controle).** Read from the mod files in an ATM10 1.21.1 install
 (Ars Controle 1.6.16, Ars Nouveau 5.14.0). Not yet tried in-game, so test it gently first.

@@ -106,7 +106,7 @@ local function poll()
     if type(name) == "string" and fn then
       local ok2, res = pcall(fn, name)
       if ok2 and type(res) == "table" and type(res.x) == "number" and type(res.z) == "number" then
-        players[name] = { x = res.x, z = res.z, dim = type(res.dimension) == "string" and res.dimension or "minecraft:overworld" }
+        players[name] = { x = res.x, y = res.y, z = res.z, dim = type(res.dimension) == "string" and res.dimension or "minecraft:overworld" }
         seen[name] = true
       end
     end
@@ -133,6 +133,18 @@ local function blocker(t)
   return nil
 end
 
+local function countPlayers()
+  local n = 0
+  for _ in pairs(players) do n = n + 1 end
+  return n
+end
+
+-- a player in the overworld close enough to the target that FIRE would refuse
+local function inDanger(p)
+  return cfg.target ~= nil and p.dim == "minecraft:overworld"
+      and dist(cfg.target[1], cfg.target[2], p.x, p.z) <= cfg.radius + 16
+end
+
 ---------------------------------------------------------------------------
 -- View
 ---------------------------------------------------------------------------
@@ -151,6 +163,8 @@ end
 local mon
 local mw, mh = 0, 0
 local bar
+local panelW, mapW = 0, 0   -- player list on the right when the monitor is wide enough
+local panelHits = {}
 local msg, msgUntil = nil, 0
 local armed, confirmUntil, readyAt = false, 0, 0
 
@@ -160,8 +174,10 @@ local function flash(text, secs)
 end
 
 local function mapSize()
+  panelW = mw >= 40 and math.min(26, math.floor(mw * 0.3)) or 0
+  mapW = mw - panelW
   local rows = mh - 1 - (bar and bar.rows or 1)
-  return mw * 2, math.max(1, rows) * 3, rows
+  return mapW * 2, math.max(1, rows) * 3, rows
 end
 
 local function toPixel(x, z)
@@ -260,7 +276,7 @@ local function render()
   mon.setCursorBlink(false)
 
   if rows >= 1 then
-    local pw, ph = mw * 2, rows * 3
+    local pw, ph = mapSize()
     local bpp = ZOOMS[V.zi]
     -- overlay pixels: reticle, safe zones, players
     local O = {}
@@ -278,10 +294,13 @@ local function render()
       return px, py, r
     end
     for _, s in ipairs(cfg.safe) do ring(s.x, s.z, s.r, ARMED, 2) end
+    -- players: a 4x4 ring (white, red when inside the danger zone) around a black centre, visible on any ground
     for _, p in pairs(players) do
       if p.dim == "minecraft:overworld" then
         local px, py = toPixel(p.x, p.z)
-        put(px, py, TEXT); put(px + 1, py, TEXT); put(px, py + 1, TEXT); put(px + 1, py + 1, TEXT)
+        local c = inDanger(p) and RETICLE or TEXT
+        for dy = -1, 2 do for dx = -1, 2 do put(px + dx, py + dy, c) end end
+        put(px, py, BG); put(px + 1, py, BG); put(px, py + 1, BG); put(px + 1, py + 1, BG)
       end
     end
     local tx, ty
@@ -298,7 +317,7 @@ local function render()
     for cy = 1, rows do
       local chars, fgs, bgs = {}, {}, {}
       local py0 = (cy - 1) * 3
-      for cx = 1, mw do
+      for cx = 1, mapW do
         local px0 = (cx - 1) * 2
         for i = 0, 5 do
           local px, py = px0 + (i % 2), py0 + math.floor(i / 2)
@@ -337,21 +356,65 @@ local function render()
       if cy % 10 == 0 then sleep(0) end
     end
     -- player names next to their marker
-    mon.setBackgroundColor(BG); mon.setTextColor(TEXT)
+    mon.setBackgroundColor(BG)
     for name, p in pairs(players) do
       if p.dim == "minecraft:overworld" then
         local px, py = toPixel(p.x, p.z)
         local cx0, cy0 = math.floor(px / 2) + 3, top + math.floor(py / 3)
-        if cx0 + #name - 1 > mw then cx0 = math.floor(px / 2) - #name end
-        if cy0 >= top and cy0 <= bottom and cx0 >= 1 then mon.setCursorPos(cx0, cy0); mon.write(name) end
+        if cx0 + #name - 1 > mapW then cx0 = math.floor(px / 2) - #name end
+        if cy0 >= top and cy0 <= bottom and cx0 >= 1 and cx0 + #name - 1 <= mapW then
+          mon.setTextColor(inDanger(p) and RETICLE or TEXT)
+          mon.setCursorPos(cx0, cy0); mon.write(name)
+        end
       end
     end
     if not IMG then
       mon.setTextColor(colors.white)
       local lines = { "No ground picture yet.", "Make /strike.img with tools/jm2cc.py", "(see the README) and copy it here." }
       for i, ln in ipairs(lines) do
-        mon.setCursorPos(math.max(1, math.floor((mw - #ln) / 2) + 1), top + math.floor(rows / 2) - 2 + i)
-        mon.write(ln:sub(1, mw))
+        mon.setCursorPos(math.max(1, math.floor((mapW - #ln) / 2) + 1), top + math.floor(rows / 2) - 2 + i)
+        mon.write(ln:sub(1, mapW))
+      end
+    end
+  end
+
+  -- player list
+  panelHits = {}
+  if panelW > 0 then
+    mon.setBackgroundColor(BG)
+    for y = top, bottom do mon.setCursorPos(mapW + 1, y); mon.write(string.rep(" ", panelW)) end
+    mon.setBackgroundColor(BUTTON); mon.setTextColor(TEXT)
+    mon.setCursorPos(mapW + 1, top); mon.write((" PLAYERS" .. (detector and (" (" .. countPlayers() .. ")") or "")):sub(1, panelW) .. string.rep(" ", panelW))
+    mon.setBackgroundColor(BG)
+    local y = top + 1
+    if not detector then
+      mon.setTextColor(TEXT)
+      for i, ln in ipairs({ "No Player Detector.", "Put an Advanced", "Peripherals Player", "Detector next to", "this computer to", "see players here." }) do
+        mon.setCursorPos(mapW + 2, y + i - 1); mon.write(ln:sub(1, panelW - 1))
+      end
+    else
+      local names = {}
+      for n in pairs(players) do names[#names + 1] = n end
+      table.sort(names, function(a, b) return a:lower() < b:lower() end)
+      for _, n in ipairs(names) do
+        if y + 1 > bottom then break end
+        local p = players[n]
+        local here = p.dim == "minecraft:overworld"
+        local bad = here and inDanger(p)
+        mon.setTextColor(bad and RETICLE or TEXT)
+        mon.setCursorPos(mapW + 2, y); mon.write(((bad and "! " or "") .. n):sub(1, panelW - 1))
+        mon.setTextColor(TEXT)
+        mon.setCursorPos(mapW + 2, y + 1)
+        local line
+        if not here then line = (p.dim:gsub("^.*:", "")):gsub("_", " ")
+        elseif cfg.target then line = fmt(p.x) .. ", " .. fmt(p.z) .. "  " .. fmt(dist(p.x, p.z, cfg.target[1], cfg.target[2])) .. "b"
+        else line = fmt(p.x) .. ", " .. fmt(p.z) end
+        mon.write(line:sub(1, panelW - 1))
+        if here then panelHits[y], panelHits[y + 1] = n, n end
+        y = y + 2
+      end
+      if countPlayers() == 0 then
+        mon.setTextColor(TEXT); mon.setCursorPos(mapW + 2, y); mon.write("nobody online")
       end
     end
   end
@@ -366,7 +429,7 @@ local function render()
     text = (armed and "ARMED  " or "Target ") .. fmt(cfg.target[1]) .. ", " .. fmt(cfg.target[2]) ..
         "  y" .. cfg.y .. "  radius " .. cfg.radius .. (recharge() > 0 and ("  recharging " .. recharge() .. "s") or "")
   else
-    text = "ORBITAL STRIKE MAP - tap the map to choose a target"
+    text = "ORBITAL STRIKE MAP - tap the map to choose a target" .. (detector and ("  |  " .. countPlayers() .. " online") or "")
   end
   mon.setCursorPos(2, 1); mon.write(text:sub(1, mw - 2))
   drawBar()
@@ -450,6 +513,15 @@ local function onTouch(x, y)
   if id then return act(id) end
   local pw, ph, rows = mapSize()
   if y < 2 or y > 1 + rows then return end
+  if x > mapW then
+    local n = panelHits[y]
+    if n and players[n] then
+      V.cx, V.cz = players[n].x, players[n].z
+      cfg.cx, cfg.cz = V.cx, V.cz
+      flash(n .. "  " .. fmt(players[n].x) .. ", " .. fmt(players[n].y or 0) .. ", " .. fmt(players[n].z), 8)
+    end
+    return
+  end
   if armed then return flash("Disarm first to change the target", 3) end
   local wx, wz = toWorld((x - 1) * 2 + 1, (y - 2) * 3 + 1.5)
   cfg.target = { math.floor(wx), math.floor(wz) }
