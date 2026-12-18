@@ -22,9 +22,36 @@ public repository if you want it private.
 - With an Advanced Peripherals **Player Detector** on the computer, players show on the map and FIRE refuses if
   anyone is within the blast radius + 16 blocks.
 
-**3. The receiving end.** `strikelauncher.lua` on a computer with a Wireless or Ender Modem listens for the
-message, replies with an acknowledgement and drives a redstone side for a couple of seconds. Wire that side to
-whatever your build uses. Edit `onStrike()` for anything smarter.
+**3. Building the launcher (Ars Nouveau + Ars Controle).** Read from the mod files in an ATM10 1.21.1 install
+(Ars Controle 1.6.16, Ars Nouveau 5.14.0). Not yet tried in-game, so test it gently first.
+
+The idea: a **Spell Turret** fires a spell at a **Warping Spell Prism**. The prism sends the spell to any
+position in the world instead of redirecting it, and a computer sets that position. No moving parts.
+
+Parts and recipes (from the jars):
+- **Basic Spell Turret**: 3 Source Gems on top; Source Gem, Redstone Block, Gold Ingot in the middle; 3 Gold Ingots
+  below. The **Spell Turret** (half the Source cost) is made in an Enchanting Apparatus from a Basic Spell Turret,
+  a Source Block and 2 Blaze Rods.
+- **Spell Prism**: Gold Ingots in the corners, Archwood Planks on the four edges, a Quartz Block in the middle.
+- **Warping Spell Prism**: Enchanting Apparatus with a Spell Prism, 4 Ender Pearls and 4 Popped Chorus Fruit.
+- **Source Jar**: Archwood Slabs in a ring with 2 Glass Blocks, filled by a Sourcelink. Keep one near the turret.
+- **Spell Parchment** with the spell *Projectile > Explosion*, plus Amplify or AOE (AOE makes the blast much larger).
+  Inscribe it at a Scribe's Table, then use it on the turret. Turrets take Projectile and Touch spells.
+- An **Advanced Computer** and a **Wireless or Ender Modem** (running `strikelauncher`).
+
+Layout: put the turret facing the Warping Spell Prism, one block apart. Put the computer touching the prism (the
+computer then sees it as a peripheral) and run a redstone line from the computer to the turret.
+
+On that computer: `strikelauncher top 0.5 331 1496 1000` (redstone side facing the turret, 0.5 s pulse, the prism's
+x z, and a range guard). On the map computer: `strike`. A strike sets the prism's target to the x, y, z you chose
+and pulses the turret.
+- **Height:** the map is flat, so the strike height is a setting: the `Y+` / `Y-` buttons or `strike y 70`.
+  Stand near the target, read the Y of the ground in F3, and set it.
+- **Cost:** your Ars Controle config makes distances up to 1024 blocks free, then 0.03125 Source per block, and 2000
+  to cross dimensions. The target area stays loaded for 600 ticks. The range guard keeps you under the free limit.
+- **Check first** on a spot a few blocks away with a harmless spell (Light, say): in the computer's Lua prompt,
+  `p = peripheral.find("warping_spell_prism")` then `p.setTarget(x, y, z)` and `print(textutils.serialize(p.target()))`.
+  Then try Explosion at a safe distance from your base.
 
 ---
 

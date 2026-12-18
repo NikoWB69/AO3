@@ -6,19 +6,20 @@
 --   strike unsafe <name>          remove a protected place
 --   strike side <side|none>       redstone side that pulses when you fire (default none)
 --   strike radius <blocks>        blast radius drawn on the map (default 8)
+--   strike y <height>             height of the strike (Y+ / Y- buttons change it too; default 70)
 --   strike cooldown <seconds>     recharge time between shots (default 30)
 --   strike list                   show settings and protected places
 --
 -- The ground view is a picture made on your PC from JourneyMap's map files with tools/jm2cc.py, copied to this
 -- computer as /strike.img. Tap the map to place the target, ARM, then FIRE twice to confirm. Firing sends a
--- {type="strike", x, z, radius} message (protocol "orbital") to any launcher computer in range (see
+-- {type="strike", x, y, z, radius} message (protocol "orbital") to any launcher computer in range (see
 -- strikelauncher.lua) and pulses the redstone side if one is set. What the launcher does is up to your build.
 
 local VERSION = "1.0"
 local CFG_FILE, IMG_FILE = "/strike.cfg", "/strike.img"
 local POLL_SECS = 2
 
-local cfg = { zi = 6, cx = 0, cz = 0, rot = 0, radius = 8, cooldown = 30, side = nil, safe = {}, target = nil,
+local cfg = { zi = 6, cx = 0, cz = 0, rot = 0, y = 70, radius = 8, cooldown = 30, side = nil, safe = {}, target = nil,
   scale = 0.5, log = {} }
 
 local function loadCfg()
@@ -198,6 +199,7 @@ local function buttons()
   local b = {
     { label = "+", id = "zin" }, { label = "-", id = "zout" },
     { label = "<", id = "pl" }, { label = "^", id = "pu" }, { label = "v", id = "pd" }, { label = ">", id = "pr" },
+    { label = "Y+", id = "yup" }, { label = "Y-", id = "ydn" },
     { label = "Fit", id = "fit" }, { label = "Rot", id = "rot" },
     { label = "Clear", id = "clear", show = cfg.target ~= nil and not armed },
     { label = armed and "DISARM" or "ARM", id = "arm", style = armed and "armed" or nil, show = cfg.target ~= nil },
@@ -362,7 +364,7 @@ local function render()
     text = msg
   elseif cfg.target then
     text = (armed and "ARMED  " or "Target ") .. fmt(cfg.target[1]) .. ", " .. fmt(cfg.target[2]) ..
-        "  radius " .. cfg.radius .. (recharge() > 0 and ("  recharging " .. recharge() .. "s") or "")
+        "  y" .. cfg.y .. "  radius " .. cfg.radius .. (recharge() > 0 and ("  recharging " .. recharge() .. "s") or "")
   else
     text = "ORBITAL STRIKE MAP - tap the map to choose a target"
   end
@@ -381,7 +383,7 @@ local function fire()
   local why = blocker(t)
   if why then flash("REFUSED: " .. why, 8); return false end
   if recharge() > 0 then flash("Recharging, " .. recharge() .. "s left", 3); return false end
-  local m = { type = "strike", x = t[1], z = t[2], radius = cfg.radius, from = os.getComputerID(), id = os.epoch and os.epoch("utc") or os.clock() }
+  local m = { type = "strike", x = t[1], y = cfg.y, z = t[2], radius = cfg.radius, from = os.getComputerID(), id = os.epoch and os.epoch("utc") or os.clock() }
   if rednet.isOpen() then pcall(rednet.broadcast, m, "orbital") end
   if cfg.side and cfg.side ~= "none" then
     pcall(redstone.setOutput, cfg.side, true)
@@ -418,6 +420,8 @@ local function act(id)
   elseif id == "pu" then panBy(0, -ph / 4)
   elseif id == "pd" then panBy(0, ph / 4)
   elseif id == "fit" then fit()
+  elseif id == "yup" then cfg.y = math.min(320, cfg.y + 5); saveCfg(); flash("Strike height y=" .. cfg.y, 3)
+  elseif id == "ydn" then cfg.y = math.max(-60, cfg.y - 5); saveCfg(); flash("Strike height y=" .. cfg.y, 3)
   elseif id == "rot" then V.rot = (V.rot + 1) % 4; cfg.rot = V.rot; saveCfg()
   elseif id == "clear" then cfg.target = nil; saveCfg()
   elseif id == "arm" then
@@ -439,7 +443,7 @@ local function act(id)
   cfg.zi, cfg.cx, cfg.cz = V.zi, V.cx, V.cz
 end
 
-local KEYMAP = { ["+"] = "zin", ["="] = "zin", ["-"] = "zout", r = "rot", f = "fit" }
+local KEYMAP = { ["]"] = "yup", ["["] = "ydn", ["+"] = "zin", ["="] = "zin", ["-"] = "zout", r = "rot", f = "fit" }
 
 local function onTouch(x, y)
   local id = barHit(x, y)
@@ -519,7 +523,9 @@ local function run()
         if pulseSide then pcall(redstone.setOutput, pulseSide, false); pulseSide = nil end
       end
     elseif ev == "rednet_message" then
-      if c == "orbital_ack" and type(b) == "table" and b.ok then flash("Launcher #" .. a .. " acknowledged", 8)
+      if c == "orbital_ack" and type(b) == "table" then
+        if b.ok then flash("Launcher #" .. a .. " fired at " .. tostring(b.x) .. ", " .. tostring(b.y) .. ", " .. tostring(b.z), 10)
+        else flash("Launcher #" .. a .. " REFUSED: " .. tostring(b.why), 10) end
       else redraw = false end
     elseif ev == "monitor_resize" then mw, mh = mon.getSize()
     else redraw = false end
@@ -542,6 +548,10 @@ elseif args[1] == "side" and args[2] then
   cfg.side = args[2] ~= "none" and args[2] or nil
   saveCfg()
   print("Redstone side: " .. tostring(cfg.side or "none"))
+elseif args[1] == "y" and tonumber(args[2]) then
+  cfg.y = math.max(-60, math.min(320, tonumber(args[2])))
+  saveCfg()
+  print("Strike height y=" .. cfg.y)
 elseif args[1] == "radius" and tonumber(args[2]) then
   cfg.radius = math.max(1, math.min(64, tonumber(args[2])))
   saveCfg()
@@ -551,11 +561,11 @@ elseif args[1] == "cooldown" and tonumber(args[2]) then
   saveCfg()
   print("Cooldown " .. cfg.cooldown .. "s")
 elseif args[1] == "list" then
-  print("radius " .. cfg.radius .. ", cooldown " .. cfg.cooldown .. "s, side " .. tostring(cfg.side or "none"))
+  print("y " .. cfg.y .. ", radius " .. cfg.radius .. ", cooldown " .. cfg.cooldown .. "s, side " .. tostring(cfg.side or "none"))
   if #cfg.safe == 0 then print("No protected places. Add one: strike safe Base 331 1496") end
   for _, s in ipairs(cfg.safe) do print(s.name .. "  " .. s.x .. ", " .. s.z .. "  r" .. s.r) end
 elseif args[1] == "help" or args[1] == "?" then
-  print("strike | safe <name> <x> <z> [r] | unsafe <name> | side <side|none> | radius N | cooldown S | list")
+  print("strike | safe <name> <x> <z> [r] | unsafe <name> | side <side|none> | radius N | y N | cooldown S | list")
 else
   local ok, err = pcall(run)
   cleanup()
