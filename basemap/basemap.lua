@@ -4,6 +4,7 @@
 --   basemap                run the map (monitors + optional Geo Scanner next to this computer)
 --   basemap origin X Y Z   tell it where the scanner really is (use F3 coordinates)
 --   basemap radius N       scan radius (default 16, max 48; the mod's config may cap it lower)
+--   basemap underground on|off   floor-plan cutaway view (default on) or surface view
 --   basemap reset          forget the saved map
 --
 -- Turtles running survey.lua can fly over the base and send their scans here by modem.
@@ -184,7 +185,14 @@ local FAMILY = {
   stone = { colors.lightGray, colors.gray }, wood = { colors.orange, colors.brown },
   earth = { colors.yellow, colors.pink }, other = { colors.magenta, colors.purple },
   glass = { colors.cyan, colors.cyan }, hot = { colors.red, colors.red },
-  snow = { colors.white, colors.lightGray },
+  snow = { colors.white, colors.lightGray }, rock = { colors.gray, colors.gray },
+}
+
+-- Plain natural terrain, dimmed so built rooms stand out in an underground base.
+local NATURAL = {
+  stone = true, deepslate = true, tuff = true, andesite = true, diorite = true, granite = true, dirt = true,
+  coarse_dirt = true, gravel = true, calcite = true, dripstone_block = true, smooth_basalt = true,
+  bedrock = true, netherrack = true, basalt = true, blackstone = true,
 }
 
 local function anyOf(n, list)
@@ -195,6 +203,7 @@ end
 local function classify(name)
   local ns, n = name:match("^([^:]+):(.+)$")
   if not n then ns, n = "minecraft", name end
+  if ns == "minecraft" and (NATURAL[n] or n:find("_ore$")) then return "rock" end
   if anyOf(n, { "lava", "magma", "glowstone", "shroomlight", "torch", "lantern", "fire" }) then return "hot" end
   if anyOf(n, { "water", "kelp", "seagrass", "bubble" }) then return "water" end
   if anyOf(n, { "glass", "ice", "amethyst" }) then return "glass" end
@@ -282,7 +291,7 @@ local function colorAt(px, py, pw, ph, shadeCut)
   end
   local fam = famOf(bestId)
   local bright
-  if V.slice then bright = bestY >= V.slice - 1 else bright = bestY >= shadeCut end
+  if V.slice then bright = bestY >= V.slice else bright = bestY >= shadeCut end
   return bright and fam[1] or fam[2]
 end
 
@@ -419,6 +428,15 @@ local function render()
   drawBar(barInfo)
 end
 
+local sliceInit = false
+local function initSlice()
+  if sliceInit or count == 0 then return end
+  sliceInit = true
+  if cfg.underground ~= false and V.slice == nil then
+    V.slice = math.max(bounds.minY, math.min(bounds.maxY, (cfg.oy or 0) + 1))
+  end
+end
+
 local function fit()
   if count == 0 then return end
   local pw, ph = mw * 2, (mh - 1 - (barInfo and barInfo.rows or 1)) * 3
@@ -504,7 +522,7 @@ end
 local function act(id)
   local pwHalf = mw * 2 / 4
   local phHalf = (mh - 2) * 3 / 4
-  if id == "scan" then doScan(); if count > 0 and V.cx == 0 and V.cz == 0 then fit() end
+  if id == "scan" then doScan(); initSlice(); if count > 0 and V.cx == 0 and V.cz == 0 then fit() end
   elseif id == "zin" then V.zi = math.max(1, V.zi - 1)
   elseif id == "zout" then V.zi = math.min(#ZOOMS, V.zi + 1)
   elseif id == "pl" then panBy(-pwHalf, 0)
@@ -557,7 +575,7 @@ local function run()
   print(rednet.isOpen() and "Modem: listening for survey turtles" or "Modem: none")
   print("Keys: arrows pan, +/- zoom, [ ] layer, r rotate, s scan, f fit, g grid, a auto. Ctrl+T quits.")
   render()
-  if count > 0 then fit(); render() end
+  if count > 0 then initSlice(); fit(); render() end
 
   local autoTimer = cfg.auto and os.startTimer(cfg.autoSecs) or nil
   local saveTimer = os.startTimer(20)
@@ -583,7 +601,11 @@ local function run()
       end
     elseif ev == "rednet_message" then
       if c == "basemap" then
-        if handleRemote(a, b) and count > 0 and bounds.minX == bounds.maxX then fit() end
+        if handleRemote(a, b) then
+          local first = not sliceInit
+          initSlice()
+          if first and count > 0 then fit() end
+        end
       else redraw = false end
     elseif ev == "monitor_resize" then
       mw, mh = mon.getSize()
@@ -605,11 +627,15 @@ elseif args[1] == "radius" and args[2] then
   cfg.radius = math.max(1, math.min(48, tonumber(args[2]) or 16))
   saveCfg()
   print("Scan radius set to " .. cfg.radius)
+elseif args[1] == "underground" and args[2] then
+  cfg.underground = args[2] ~= "off"
+  saveCfg()
+  print("Underground view (floor-plan cutaway) " .. (cfg.underground and "on" or "off"))
 elseif args[1] == "reset" then
   if fs.exists(DB_FILE) then fs.delete(DB_FILE) end
   print("Map cleared.")
 elseif args[1] == "help" or args[1] == "?" then
-  print("basemap | origin X Y Z | radius N | reset")
+  print("basemap | origin X Y Z | radius N | underground on/off | reset")
 else
   local ok, err = pcall(run)
   if dirty then pcall(saveDb) end

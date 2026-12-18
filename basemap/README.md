@@ -20,7 +20,23 @@ On the computer, run each line on its own:
 wget https://raw.githubusercontent.com/NikoWB69/ao3/main/basemap/install.lua install.lua
 install
 ```
-That downloads `basemap.lua` and `survey.lua`. Put `survey.lua` on the turtle too (run the same two lines there).
+That downloads `basemap.lua`, `survey.lua` and `scanpost.lua`. Run the same two lines on any turtle or scan post computer.
+
+## Underground bases
+Underground is the default view. Instead of the surface (which would just be solid rock), the map is a
+**floor-plan cutaway** at the scanner's height: walls and rock at that level are bright, floors below are
+dark, and plain natural stone, dirt and ore is dimmed so your built rooms stand out. Use `Y+` / `Y-` to
+move up and down through the floors, and `basemap underground off` for the normal surface view.
+
+A turtle can't fly through tunnels, so for a big underground base use **scan posts** instead: a computer
+with a Geo Scanner and a modem in each area (use different heights for different levels). Each one reports
+to the map computer, so the whole base builds up on the table.
+```
+scanpost 120 40 -300
+```
+That is the post's own coordinates (F3). Add a radius and an interval if you like: `scanpost 120 40 -300 16 60`
+rescans every 60 seconds, `0` scans once. Name the file `startup` to resume after a reboot.
+A scan covers a cube around the post, so a post also sees the floors above and below it within the radius.
 
 ## Use
 ```
@@ -31,7 +47,7 @@ basemap
 - `basemap radius N` - scan radius. Must not be above what the mod's config allows.
 - `basemap reset` - forget the saved map.
 
-### Mapping a bigger base with a turtle
+### Open-air bases: mapping with a turtle
 Place the turtle somewhere open, facing a known direction, with fuel in its inventory, and run:
 ```
 survey 60 north 120 64 -300
