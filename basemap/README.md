@@ -1,3 +1,28 @@
+# worldmap - see where every player is
+
+`worldmap.lua` is a live world map for an Advanced Monitor (or a table of them). It draws a coordinate grid
+(thin lines every few blocks, brighter lines every 4th, a green line through x=0 and z=0) and a coloured
+marker with the player's name for every online player, plus a short trail behind each. Players are also
+listed on the right with their x, z and y. No Geo Scanner and no modem needed.
+
+What you need: an **Advanced Computer**, **Advanced Monitors**, and one **Player Detector** from Advanced
+Peripherals touching the computer (or on its network). Then:
+```
+worldmap
+```
+- Tap a name in the list to follow that player; tap again to stop. Tap a marker to see its coordinates.
+- `+` `-` zoom, `<` `^` `v` `>` pan, `Fit` frames everyone, `Rot` turns the map for a table monitor,
+  `Grid` and `Trail` toggle those layers.
+- `Dim` switches between dimensions (Overworld, The Nether, The End, modded ones). Each dimension has its own
+  coordinates, so only one is shown at a time; the panel says how many players are elsewhere.
+- Pin places such as your base: `worldmap add Base 120 -300` (add `nether` or `end` as a last word for other
+  dimensions), `worldmap del Base`, `worldmap list`.
+
+If the status bar says it can't read players, check the Advanced Peripherals config for the Player
+Detector (it has range and dimension options). The rest of this page covers `basemap`, the block-scanning map.
+
+---
+
 # basemap - map your whole base on a table of monitors
 
 A ComputerCraft: Tweaked program that draws a top-down, colour map of your base on Advanced Monitors
