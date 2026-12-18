@@ -11,7 +11,8 @@
 --   strike list                   show settings and protected places
 --
 -- The ground view is a picture made on your PC from JourneyMap's map files with tools/jm2cc.py, copied to this
--- computer as /strike.img. Tap the map to place the target, ARM, then FIRE twice to confirm. Firing sends a
+-- computer as /strike.img. Tap the map to place the target (or tap a player's name to lock onto them), ARM,
+-- then FIRE twice to confirm. Firing sends a
 -- {type="strike", x, y, z, radius} message (protocol "orbital") to any launcher computer in range (see
 -- strikelauncher.lua) and pulses the redstone side if one is set. What the launcher does is up to your build.
 
@@ -95,6 +96,8 @@ end
 
 local detector
 local players = {}
+local locked        -- name of the player the target is locked onto (follows them until FIRE)
+local lostNotice    -- set by poll() when the locked player disappears
 
 local function poll()
   if not detector then return end
@@ -112,6 +115,15 @@ local function poll()
     end
   end
   for n in pairs(players) do if not seen[n] then players[n] = nil end end
+  if locked then
+    local p = players[locked]
+    if p and p.dim == "minecraft:overworld" then
+      cfg.target = { math.floor(p.x), math.floor(p.z) }
+      if p.y then cfg.y = math.max(-60, math.min(320, math.floor(p.y))) end
+    else
+      lostNotice, locked = locked, nil
+    end
+  end
 end
 
 ---------------------------------------------------------------------------
@@ -126,7 +138,7 @@ local function blocker(t)
     if dist(t[1], t[2], s.x, s.z) <= s.r + cfg.radius then return "inside protected place " .. s.name end
   end
   for name, p in pairs(players) do
-    if p.dim == "minecraft:overworld" and dist(t[1], t[2], p.x, p.z) <= cfg.radius + 16 then
+    if name ~= locked and p.dim == "minecraft:overworld" and dist(t[1], t[2], p.x, p.z) <= cfg.radius + 16 then
       return name .. " is too close to the target"
     end
   end
@@ -141,7 +153,7 @@ end
 
 -- a player in the overworld close enough to the target that FIRE would refuse
 local function inDanger(p)
-  return cfg.target ~= nil and p.dim == "minecraft:overworld"
+  return cfg.target ~= nil and p.dim == "minecraft:overworld" and p ~= players[locked or ""]
       and dist(cfg.target[1], cfg.target[2], p.x, p.z) <= cfg.radius + 16
 end
 
@@ -217,6 +229,7 @@ local function buttons()
     { label = "<", id = "pl" }, { label = "^", id = "pu" }, { label = "v", id = "pd" }, { label = ">", id = "pr" },
     { label = "Y+", id = "yup" }, { label = "Y-", id = "ydn" },
     { label = "Fit", id = "fit" }, { label = "Rot", id = "rot" },
+    { label = "Unlock", id = "unlock", show = locked ~= nil and not armed },
     { label = "Clear", id = "clear", show = cfg.target ~= nil and not armed },
     { label = armed and "DISARM" or "ARM", id = "arm", style = armed and "armed" or nil, show = cfg.target ~= nil },
     { label = recharge() > 0 and ("WAIT " .. recharge()) or (os.clock() < confirmUntil and "CONFIRM" or "FIRE"),
@@ -298,7 +311,7 @@ local function render()
     for _, p in pairs(players) do
       if p.dim == "minecraft:overworld" then
         local px, py = toPixel(p.x, p.z)
-        local c = inDanger(p) and RETICLE or TEXT
+        local c = (inDanger(p) or p == players[locked or ""]) and RETICLE or TEXT
         for dy = -1, 2 do for dx = -1, 2 do put(px + dx, py + dy, c) end end
         put(px, py, BG); put(px + 1, py, BG); put(px, py + 1, BG); put(px + 1, py + 1, BG)
       end
@@ -363,8 +376,9 @@ local function render()
         local cx0, cy0 = math.floor(px / 2) + 3, top + math.floor(py / 3)
         if cx0 + #name - 1 > mapW then cx0 = math.floor(px / 2) - #name end
         if cy0 >= top and cy0 <= bottom and cx0 >= 1 and cx0 + #name - 1 <= mapW then
-          mon.setTextColor(inDanger(p) and RETICLE or TEXT)
-          mon.setCursorPos(cx0, cy0); mon.write(name)
+          local mark = p == players[locked or ""]
+          mon.setTextColor((inDanger(p) or mark) and RETICLE or TEXT)
+          mon.setCursorPos(cx0, cy0); mon.write((mark and "*" or "") .. name)
         end
       end
     end
@@ -401,8 +415,13 @@ local function render()
         local p = players[n]
         local here = p.dim == "minecraft:overworld"
         local bad = here and inDanger(p)
-        mon.setTextColor(bad and RETICLE or TEXT)
-        mon.setCursorPos(mapW + 2, y); mon.write(((bad and "! " or "") .. n):sub(1, panelW - 1))
+        local sel = n == locked
+        mon.setBackgroundColor(sel and BUTTON or BG)
+        mon.setCursorPos(mapW + 1, y); mon.write(string.rep(" ", panelW))
+        mon.setCursorPos(mapW + 1, y + 1); mon.write(string.rep(" ", panelW))
+        mon.setTextColor((bad or sel) and RETICLE or TEXT)
+        if sel then mon.setTextColor(TEXT) end
+        mon.setCursorPos(mapW + 2, y); mon.write(((sel and "> " or (bad and "! " or "")) .. n):sub(1, panelW - 1))
         mon.setTextColor(TEXT)
         mon.setCursorPos(mapW + 2, y + 1)
         local line
@@ -410,6 +429,7 @@ local function render()
         elseif cfg.target then line = fmt(p.x) .. ", " .. fmt(p.z) .. "  " .. fmt(dist(p.x, p.z, cfg.target[1], cfg.target[2])) .. "b"
         else line = fmt(p.x) .. ", " .. fmt(p.z) end
         mon.write(line:sub(1, panelW - 1))
+        mon.setBackgroundColor(BG)
         if here then panelHits[y], panelHits[y + 1] = n, n end
         y = y + 2
       end
@@ -426,7 +446,7 @@ local function render()
   if msg and os.clock() < msgUntil then
     text = msg
   elseif cfg.target then
-    text = (armed and "ARMED  " or "Target ") .. fmt(cfg.target[1]) .. ", " .. fmt(cfg.target[2]) ..
+    text = (armed and "ARMED  " or "Target ") .. (locked and ("LOCKED on " .. locked .. "  ") or "") .. fmt(cfg.target[1]) .. ", " .. fmt(cfg.target[2]) ..
         "  y" .. cfg.y .. "  radius " .. cfg.radius .. (recharge() > 0 and ("  recharging " .. recharge() .. "s") or "")
   else
     text = "ORBITAL STRIKE MAP - tap the map to choose a target" .. (detector and ("  |  " .. countPlayers() .. " online") or "")
@@ -486,7 +506,8 @@ local function act(id)
   elseif id == "yup" then cfg.y = math.min(320, cfg.y + 5); saveCfg(); flash("Strike height y=" .. cfg.y, 3)
   elseif id == "ydn" then cfg.y = math.max(-60, cfg.y - 5); saveCfg(); flash("Strike height y=" .. cfg.y, 3)
   elseif id == "rot" then V.rot = (V.rot + 1) % 4; cfg.rot = V.rot; saveCfg()
-  elseif id == "clear" then cfg.target = nil; saveCfg()
+  elseif id == "unlock" then locked = nil; flash("Target unlocked", 3)
+  elseif id == "clear" then cfg.target = nil; locked = nil; saveCfg()
   elseif id == "arm" then
     armed = not armed
     confirmUntil = 0
@@ -516,14 +537,27 @@ local function onTouch(x, y)
   if x > mapW then
     local n = panelHits[y]
     if n and players[n] then
-      V.cx, V.cz = players[n].x, players[n].z
-      cfg.cx, cfg.cz = V.cx, V.cz
-      flash(n .. "  " .. fmt(players[n].x) .. ", " .. fmt(players[n].y or 0) .. ", " .. fmt(players[n].z), 8)
+      if armed then return flash("Disarm first to change the target", 3) end
+      if locked == n then
+        locked = nil
+        flash("Unlocked from " .. n, 4)
+      else
+        locked = n
+        cfg.target = { math.floor(players[n].x), math.floor(players[n].z) }
+        if players[n].y then cfg.y = math.max(-60, math.min(320, math.floor(players[n].y))) end
+        V.cx, V.cz = players[n].x, players[n].z
+        cfg.cx, cfg.cz = V.cx, V.cz
+        confirmUntil = 0
+        saveCfg()
+        local why = blocker(cfg.target)
+        flash(why and ("Locked on " .. n .. ". Warning: " .. why) or ("Locked on " .. n .. ", following until FIRE"), 6)
+      end
     end
     return
   end
   if armed then return flash("Disarm first to change the target", 3) end
   local wx, wz = toWorld((x - 1) * 2 + 1, (y - 2) * 3 + 1.5)
+  locked = nil
   cfg.target = { math.floor(wx), math.floor(wz) }
   confirmUntil = 0
   saveCfg()
@@ -590,7 +624,10 @@ local function run()
       if a == keys.left then act("pl") elseif a == keys.right then act("pr")
       elseif a == keys.up then act("pu") elseif a == keys.down then act("pd") else redraw = false end
     elseif ev == "timer" then
-      if a == pollTimer then poll(); pollTimer = os.startTimer(POLL_SECS)
+      if a == pollTimer then
+        poll()
+        if lostNotice then flash("Lost " .. lostNotice .. " (offline or left the overworld)", 8); armed = false; lostNotice = nil end
+        pollTimer = os.startTimer(POLL_SECS)
       elseif a == pulseTimer then
         if pulseSide then pcall(redstone.setOutput, pulseSide, false); pulseSide = nil end
       end

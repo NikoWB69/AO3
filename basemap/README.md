@@ -21,7 +21,9 @@ public repository if you want it private.
 - `strike radius 8`, `strike cooldown 30`, `strike side top` (redstone pulse side), `strike list`.
 - With an Advanced Peripherals **Player Detector** on the computer, every online player is shown on the map as a
   white ring with their name, and in a list on the right (x, z and distance to the target; players in other
-  dimensions are listed with the dimension). Tap a name to centre the map on that player. Anyone within the blast
+  dimensions are listed with the dimension). Tap a name to **lock the target onto that player**: the reticle follows them (and the strike
+  height follows their Y) until you FIRE, **Unlock** or tap the map. A locked player is marked in red with a `*`.
+  Other players near them, and protected places, still block FIRE. Anyone within the blast
   radius + 16 blocks of the target turns red, and FIRE refuses while they are there. Without a detector the list
   says so.
 
