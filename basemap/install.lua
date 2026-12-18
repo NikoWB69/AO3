@@ -1,0 +1,14 @@
+-- install.lua - downloads basemap.lua and survey.lua onto this computer/turtle
+local base = "https://raw.githubusercontent.com/NikoWB69/ao3/main/basemap/"
+for _, name in ipairs({ "basemap.lua", "survey.lua" }) do
+  local res = http.get(base .. name)
+  if not res then
+    printError("Couldn't download " .. name)
+  else
+    local f = fs.open(name, "w")
+    f.write(res.readAll())
+    f.close()
+    res.close()
+    print("Installed " .. name)
+  end
+end

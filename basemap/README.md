@@ -1,0 +1,60 @@
+# basemap - map your whole base on a table of monitors
+
+A ComputerCraft: Tweaked program that draws a top-down, colour map of your base on Advanced Monitors
+(including a table of monitors lying face-up). Touch controls on the monitor.
+
+CC:Tweaked computers cannot see blocks by themselves, so scanning needs the **Geo Scanner** from
+**Advanced Peripherals**. Without one, the map has nothing to draw.
+
+## What you need
+- **Advanced Monitors** (the gold ones) in a rectangle, touching the computer or on a wired modem
+- An **Advanced Computer** next to them
+- A **Geo Scanner** touching the computer. It maps a cube around itself (radius 16 by default,
+  so about 33 x 33 blocks). The Advanced Peripherals config can lower or raise that limit.
+- For a base bigger than one scan: a **turtle with a Geo Scanner and a Wireless or Ender Modem** (the
+  Ender Modem has no range limit), plus a modem on the map computer
+
+## Install
+On the computer, run each line on its own:
+```
+wget https://raw.githubusercontent.com/NikoWB69/ao3/main/basemap/install.lua install.lua
+install
+```
+That downloads `basemap.lua` and `survey.lua`. Put `survey.lua` on the turtle too (run the same two lines there).
+
+## Use
+```
+basemap
+```
+- `basemap origin X Y Z` - set the scanner's real coordinates (from F3) so the map and the block
+  readouts use world coordinates. Do this once, before scanning.
+- `basemap radius N` - scan radius. Must not be above what the mod's config allows.
+- `basemap reset` - forget the saved map.
+
+### Mapping a bigger base with a turtle
+Place the turtle somewhere open, facing a known direction, with fuel in its inventory, and run:
+```
+survey 60 north 120 64 -300
+```
+That covers 60 blocks out from the turtle in every direction. `north` is the way it faces now, and
+`120 64 -300` are its real coordinates. It flies a snake pattern about 10 blocks up, scans, sends
+each scan to the map computer, and lands back where it started. It never digs; it climbs over
+anything in its way. Needed fuel is estimated up front.
+
+## Monitor controls
+Tap the buttons along the bottom:
+- `Scan` scan now. `Auto` rescans every 30 seconds so the map updates as you build.
+- `+` `-` zoom. `<` `^` `v` `>` pan. `Fit` shows the whole base.
+- `Y+` `Y-` cut the map at a height (see each floor of a multi-storey base). `Top` goes back to the surface view.
+- `Rot` turns the map 90 degrees. Floor monitors have no fixed "up", so press it until north is where you want it.
+- `Grid` shows a 16-block grid.
+- Tap anywhere on the map to see the block's coordinates and name.
+
+Keyboard on the computer: arrow keys pan, `+` `-` zoom, `[` `]` height, `r` rotate, `s` scan, `f` fit, `g` grid, `a` auto.
+
+## Notes
+- Only blocks that touch air are stored, so hidden stone inside hills doesn't clog the map.
+- Colours are by block family (grass, water, stone, wood, earth, snow, glass, light/lava, and
+  everything else for machines and modded blocks). Darker shade means lower down.
+- Rescanning an area replaces what was stored there, so removed blocks disappear from the map.
+- The map is saved to `/basemap.db` on the computer.
