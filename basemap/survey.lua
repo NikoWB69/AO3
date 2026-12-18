@@ -24,7 +24,7 @@ local SR = math.max(1, math.min(48, tonumber(args[6]) or 16))
 local HEIGHT = tonumber(args[7]) or 10
 
 if not turtle then error("This has to run on a turtle.", 0) end
-local scanner = peripheral.find("geoScanner")
+local scanner = peripheral.find("geo_scanner") or peripheral.find("geoScanner")
 if not scanner then error("No Geo Scanner on this turtle.", 0) end
 local opened = false
 for _, n in ipairs(peripheral.getNames()) do

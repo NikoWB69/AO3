@@ -17,7 +17,7 @@ end
 local R = math.max(1, math.min(48, tonumber(args[4]) or 16))
 local EVERY = tonumber(args[5]) or 60
 
-local scanner = peripheral.find("geoScanner")
+local scanner = peripheral.find("geo_scanner") or peripheral.find("geoScanner")
 if not scanner then error("No Geo Scanner attached to this computer.", 0) end
 local opened = false
 for _, n in ipairs(peripheral.getNames()) do

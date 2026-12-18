@@ -549,7 +549,7 @@ local function setup()
   if not mon.isColor() then error("These monitors are not Advanced Monitors (gold). Colour is required.", 0) end
   mon.setTextScale(cfg.scale)
   for c, rgb in pairs(PALETTE) do mon.setPaletteColour(c, rgb) end
-  scanner = peripheral.find("geoScanner")
+  scanner = peripheral.find("geo_scanner") or peripheral.find("geoScanner")
   for _, n in ipairs(peripheral.getNames()) do
     if peripheral.getType(n) == "modem" then pcall(rednet.open, n) end
   end
